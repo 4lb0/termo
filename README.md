@@ -1,15 +1,160 @@
 # termo
 
-Toy terminal emulator.
+A small, event-driven terminal emulator written in C11. It uses
+[libghostty-vt](https://lib.ghostty.org/vt/) for VT parsing and terminal state,
+SDL3 for windowing and rendering, and a vendored copy of
+[stb_truetype](https://github.com/nothings/stb) for glyph rasterization.
 
-Requires [libghostty-vt](https://lib.ghostty.org/vt/) 1.1.0+ and pkg-config.
+The design goals, in order: correct terminal behavior, low memory use, near-zero
+idle CPU, fast startup, minimal dependencies, and a small maintainable codebase.
 
-## Build
+## Status
+
+macOS (arm64) is the validated development platform: build, automated tests,
+real SDL3 window rendering, tmux panes/resize/navigation, and Neovim editing
+inside tmux are exercised. The POSIX PTY layer is shared with Linux, and a
+Windows ConPTY implementation is included, but neither Linux nor Windows could
+be compiled or executed in the current environment. See
+[docs/PLATFORM.md](docs/PLATFORM.md) for the exact compatibility matrix.
+
+## Dependencies
+
+| Dependency | Version | Purpose |
+| --- | --- | --- |
+| C compiler | C11 | C11 compiler (`clang` or `gcc`, MSVC on Windows) |
+| CMake | 3.21+ | Build system and CTest |
+| SDL3 | 3.2+ (validated 3.4.20) | Window, input, clipboard, SDL renderer |
+| libghostty-vt | 1.1.0 | VT parser, terminal state, render state, key/mouse encoders, selection, formatter |
+| stb_truetype | v1.28 (vendored) | Font loading and glyph rasterization |
+| Zig | 0.17.x (only to build libghostty-vt from source) | Builds libghostty-vt |
+
+No Qt/GTK/Electron/WebView, no font shaper library, and no background service.
+Linux additionally links `libm` and `libutil` when available.
+
+### Installing dependencies
+
+macOS:
 
 ```sh
-make
-./termo
+brew install cmake ninja sdl3 zig
+curl -LO https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0.tar.gz
+tar -xzf libghostty-vt-1.1.0.tar.gz
+cd libghostty-vt-1.1.0
+zig build -Doptimize=ReleaseFast --prefix "$HOME/.local"
 ```
 
-The Makefile expects libghostty-vt installed under `~/.local` (the default
-`zig build --prefix "$HOME/.local"` install).
+Linux: install CMake, a C compiler, SDL3 development packages, and build
+libghostty-vt the same way with Zig 0.17. CMake automatically adds
+`$HOME/.local` to `CMAKE_PREFIX_PATH` when it exists; otherwise pass
+`-DCMAKE_PREFIX_PATH=/path/to/prefix`.
+
+Windows: use MSVC (or a MinGW toolchain), install SDL3 and libghostty-vt 1.1.0,
+and pass their install prefixes via `-DCMAKE_PREFIX_PATH`. The Windows layer is
+currently unverified; see [docs/PLATFORM.md](docs/PLATFORM.md).
+
+## Build and run
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+./build/termo
+```
+
+Run a specific command instead of a login shell:
+
+```sh
+./build/termo -- /bin/sh -c "printf 'hello\n'"
+./build/termo -- tmux
+```
+
+CLI options:
+
+```
+--config PATH       Config file (default: ~/.config/termo/config)
+--theme THEME       dark or light
+--font-family NAME  Monospace font family
+--font-path PATH    Explicit regular font file
+--font-size N       Font size in points
+--shell PATH        Shell to launch (default: $SHELL; COMSPEC on Windows)
+-e, --              Run the following command instead of a shell
+-h, --help          Show help
+--version           Show version
+```
+
+## Configuration
+
+The config file is a small `key = value` file (comments start with `#`).
+Unknown keys and malformed values are errors. Missing file is fine.
+
+```ini
+font_family = JetBrains Mono
+font_size = 14
+theme = dark              # dark | light
+# font_path = /path/to/Regular.ttf
+scrollback_lines = 10000  # 0 = unlimited
+scrollback_bytes = 10485760 # 0 = disable scrollback
+# shell = /bin/zsh
+option_as_alt = false     # macOS: false | true | left | right
+```
+
+Font discovery searches common macOS/Linux/Windows font directories for the
+configured family (including JetBrains Mono / NL variants), then falls back to
+system monospace fonts (Menlo, DejaVu Sans Mono, Liberation Mono, Consolas).
+Bold, italic, and bold-italic sibling files are loaded when found; otherwise
+the regular face is reused. `font_path` selects a specific regular font file.
+
+## Keys and mouse
+
+- Printable text and IME text use SDL text input; special and modified keys are
+  encoded by libghostty-vt, including application cursor/keypad modes, Kitty
+  keyboard protocol, and xterm `modifyOtherKeys`.
+- macOS: `Cmd+C` copy, `Cmd+V` paste, `Cmd+Q`/`Cmd+W` quit. Linux/Windows:
+  `Ctrl+Shift+C` copy, `Ctrl+Shift+V` (and `Shift+Insert`) paste.
+- `Shift+PageUp` / `Shift+PageDown` scroll half a page. The mouse wheel scrolls
+  three lines, or is reported to applications when mouse reporting is active.
+- Drag with the left button to select. `Shift+drag` selects even while an
+  application has mouse reporting enabled. Selection text is extracted with
+  libghostty-vt's formatter. Paste uses bracketed paste and Kitty paste events
+  when enabled; unsafe clipboard content (line breaks outside bracketed paste
+  or embedded control sequences) asks for confirmation.
+- Focus in/out is reported only when the application enabled mode 1004.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Terminal capabilities and compatibility](docs/COMPATIBILITY.md)
+- [Platform matrix and unverified areas](docs/PLATFORM.md)
+- [Performance measurements and method](docs/PERFORMANCE.md)
+
+## Testing
+
+`ctest --test-dir build --output-on-failure` runs:
+
+- `config`: config parsing and validation.
+- `vt`: fragmented writes, SGR/truecolor, wide and combining Unicode, cursor,
+  alternate screen, resize, scrollback/viewport, legacy/Kitty key encoding,
+  mouse encoding, focus reporting, bracketed/unsafe paste, title/bell,
+  OSC 52 clipboard write/read, synchronized output render holds, selection
+  extraction, bounded scrollback on large output.
+- `pty`: PTY spawn, environment, window size propagation, I/O, child exit status.
+- `font`: font discovery, metrics, glyph rasterization at two scales.
+- `render`: headless SDL software renderer pixel checks (background, text,
+  truecolor) and readback. Set `TERMO_TEST_REAL_DISPLAY=1` to run it on the real
+  macOS display driver.
+- `compat`: real `tmux` session with panes, resize propagation, prefix+arrow
+  pane navigation, and editing/saving a file with `nvim` inside tmux. Skips
+  with exit code 77 when `tmux` or `nvim` is unavailable.
+- `app_smoke`: launches the actual `termo` executable under SDL's dummy video
+  driver and runs a shell command to completion.
+
+## Known limitations
+
+See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the full list. The main
+ones: OSC 8 hyperlinks are parsed by the VT engine but are not clickable or
+styled; Kitty graphics placements and images are not drawn; no ligatures or
+full OpenType shaping for complex scripts; no color emoji support; cursor
+blinking is drawn solid to avoid idle timers; single window only; no runtime
+config reload; OSC 52 clipboard reads/writes are performed without a permission
+prompt; Linux and Windows layers are implemented but unverified in this
+environment.

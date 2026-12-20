@@ -1,0 +1,95 @@
+# Platform support
+
+## Compatibility matrix
+
+| Component | macOS arm64 | Linux | Windows |
+| --- | --- | --- | --- |
+| Build system (CMake) | Validated (CMake 4.5.1, AppleClang 17, Ninja) | Not compiled in current environment | Not compiled in current environment |
+| POSIX/ConPTY layer | `platform_posix.c` validated | Same POSIX source; unverified | `platform_win32.c` implemented; unverified |
+| SDL3 window/renderer | Validated (3.4.20; dummy and real Cocoa display) | Expected via SDL3; unverified | Expected via SDL3; unverified |
+| PTY/process lifecycle | Validated by tests + tmux/nvim | Unverified | ConPTY code unverified |
+| Font discovery | Validated (JetBrains Mono) | Expected (DejaVu/Liberation/JetBrains paths); unverified | Expected (Consolas/Windows fonts); unverified |
+| Input/clipboard/mouse | Encoders/clipboard tested; real GUI smoke validated | Unverified | Unverified |
+| Automated tests | `ctest` 7/7 passing | Not run | Not run |
+| tmux/Neovim compatibility | Validated (`tmux 3.8`, `Neovim 0.12.6`) | Not run | Not run |
+
+## macOS (validated)
+
+Environment used for validation:
+
+- macOS arm64 (Darwin 24.6.0), AppleClang 17.0.0
+- SDL3 3.4.20 (Homebrew)
+- libghostty-vt 1.1.0, built from source with Zig 0.17.1 into `~/.local`
+- CMake 4.5.1, Ninja 1.13.2
+- tmux 3.8, Neovim 0.12.6
+
+Validated:
+
+- Configure/build Release and Debug.
+- `ctest` all tests including real tmux panes/resize/navigation and Neovim
+  edit/save inside tmux.
+- Renderer pixel readback on the dummy SDL driver and on the real macOS display
+  driver (`TERMO_TEST_REAL_DISPLAY=1`).
+- Running the actual Release binary against the Cocoa display (shell command
+  run to completion and clean exit).
+- Building and running libghostty-vt from the official 1.1.0 release tarball
+  (Zig 0.17.1) and linking via the installed CMake package.
+
+Packaging notes: the current executable links SDL3 and `libghostty-vt.1.dylib`
+dynamically (`@rpath/libghostty-vt.1.dylib`, Homebrew SDL3 path). A macOS app
+bundle/signing/notarization step is not implemented; the README documents build
+from source. A minimal ad-hoc distribution set (`termo` + the two dylibs) is
+about 4.9 MiB uncompressed / 1.7 MiB gzipped.
+
+## Linux (unverified)
+
+Source support is provided through `src/platform_posix.c`:
+
+- `posix_openpt`/`grantpt`/`unlockpt`/`ptsname`, `fork`, `setsid`,
+  `TIOCSCTTY`, `execvp`, `TIOCSWINSZ`, `poll`, signal mask/handler reset.
+- No `openpty`/`libutil` hard dependency; CMake links `util` if a library is
+  present for older glibc systems.
+- Font discovery includes `/usr/share/fonts` paths and DejaVu/Liberation
+  fallbacks.
+
+Not verified in this environment (no Linux host/container was used):
+
+- Compilation with GCC/Clang and Linux SDL3 packages.
+- `posix_openpt`/termios behavior across glibc/musl and `/dev/ptmx` access.
+- Build/link with libghostty-vt built on Linux (shared library SONAME/rpath).
+- Font discovery, Wayland/X11 SDL behavior (including high-DPI scale changes),
+  clipboard/primary-selection behavior, and app packaging.
+- The `pty`, `compat`, and `app_smoke` CTest targets on Linux.
+
+These are the first items to validate on a Linux machine before claiming Linux
+support.
+
+## Windows (unverified)
+
+Source support is provided through `src/platform_win32.c` using ConPTY:
+
+- `CreatePseudoConsole` and `ResizePseudoConsole`.
+- `STARTUPINFOEXW` with `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`,
+  `CreateProcessW`, UTF-8 argv -> quoted UTF-16 command line.
+- UTF-8 environment setup (`TERM`, `COLORTERM`, `TERM_PROGRAM*`) before
+  process creation; `COMSPEC` default shell.
+- Overlapped output named-pipe read with wake-event cancellation and timeout,
+  synchronous input pipe writes, process wait/termination, pseudoconsole close.
+
+Not verified in this environment (no Windows compiler/runtime/host was used):
+
+- Compilation of `src/platform_win32.c` with MSVC or MinGW, including Win10 SDK
+  headers (`_WIN32_WINNT 0x0A00`) and C11 support.
+- `CreatePseudoConsole` / named-pipe connection ordering, overlapped read
+  cancellation, and avoiding hangs in `ClosePseudoConsole` during shutdown.
+- Correct UTF-8 handling by ConPTY on input and output, Ctrl+C/CTRL_CLOSE
+  behavior, resize propagation, and child process-tree termination.
+- `SDL_main`/Windows subsystem entry point and SDL3 DLL deployment.
+- Font discovery fallback (Consolas `consola.ttf`), text input/IME, clipboard
+  and mouse event behavior, and rendering scale on Windows.
+- Any automated test target on Windows (`test_pty`/`compat`/`app_smoke` are
+  Unix-only; `config`/`vt`/`font`/`render` are expected to compile but were not
+  run).
+
+Do not treat Windows as supported until these items are built and exercised on
+a real Windows machine.

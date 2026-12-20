@@ -1,0 +1,167 @@
+# Architecture
+
+Termo is deliberately small: one executable, a static core library, and two
+SDK boundaries (libghostty-vt for terminal semantics, SDL3 for window/input).
+The VT engine does not depend on SDL3, the renderer does not parse VT
+sequences, and the platform layer does not know about rendering.
+
+## Modules
+
+| File | Responsibility |
+| --- | --- |
+| `src/main.c` | CLI parsing, config loading, shell/command selection. |
+| `src/app.c` | SDL window/renderer lifecycle, event loop, input mapping, selection gestures, clipboard integration, PTY reader thread and wake queue, resize propagation. |
+| `src/config.c/.h` | Defaults and strict `key = value` config parser. |
+| `src/term.c/.h` | libghostty-vt lifecycle: terminal options/callbacks, render state updates, key/mouse/focus encoders, selection, formatter text extraction, paste, scrolling, theme colors. No SDL dependency. |
+| `src/renderer.c/.h` | SDL3 renderer: font loading (`stb_truetype`), glyph atlas/cache, dirty-row drawing to a retained screen texture, cursor, selection, attributes, present. Consumes only `GhosttyRenderState`. |
+| `src/font.c/.h` | Portable font discovery/loading, metrics, glyph rasterization. |
+| `src/platform.h` | Small PTY/process interface shared by POSIX and Windows. |
+| `src/platform_posix.c` | POSIX PTY creation (`posix_openpt`), `fork`/`execvp`, nonblocking I/O, cancel pipe, `TIOCSWINSZ`, `SIGWINCH` via kernel, lifecycle. |
+| `src/platform_win32.c` | ConPTY process creation, overlapped pipe reads with wake/timeout, resize, termination. Unverified; see `PLATFORM.md`. |
+| `third_party/stb/stb_truetype.h` | Vendored public-domain TrueType rasterizer. |
+
+## Data flow
+
+```
+SDL events ──► app.c input mapping ──► term.c (libghostty-vt encoders) ──► platform write ──► PTY
+                                                                                ▲
+PTY reader thread ──► mutex-guarded chunk queue ──► SDL user event              │
+                                                         │                      │
+                                                         ▼                      │
+                                              term_write() VT parser            │
+                                                         │                      │
+                                libghostty callbacks: write_pty / title / clipboard / bell / render hold
+                                                         │
+                                                         ▼
+                                       render_state_update() ──► dirty rows/global
+                                                         │
+                                                         ▼
+                                      renderer_draw() ──► retained target texture ──► present
+```
+
+### Event loop and idle behavior
+
+The main thread blocks in `SDL_WaitEvent()`. Nothing polls or wakes on a timer;
+when the terminal is idle no frames are rendered and no PTY reads happen on the
+main thread. A PTY reader thread blocks in `termo_pty_read()` and pushes one
+chunk of at most 16 KiB plus an SDL user event into the main thread. The main
+thread drains all queued chunks, feeds them to `ghostty_terminal_vt_write()`,
+and renders once per event batch. This coalesces output bursts into fewer
+frames and avoids per-chunk redraws.
+
+The POSIX reader blocks in `poll()` on both the PTY master and a self-pipe;
+`termo_pty_wake()` writes to the self-pipe to cancel the reader during
+shutdown. The Windows layer uses an overlapped named pipe and waits on both a
+completion event and a wake event. Child exit manifests as PTY EOF; the app
+drains remaining output, presents a final frame, and exits. Closing the window
+wakes and joins the reader, then terminates and reaps the child process group.
+
+### VT integration (`term.c`)
+
+`Term` owns one `GhosttyTerminal`, one `GhosttyRenderState`, reusable row
+iterator/cells handles, and reusable key/mouse event and encoder handles.
+All terminal mutation happens on the main thread; callbacks run synchronously
+inside `ghostty_terminal_vt_write()`.
+
+Configured terminal options include:
+
+- `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=termo`, and
+  `TERMINFO_NAME=xterm-256color` for `XTGETTCAP TN` reports.
+- Theme foreground/background/cursor colors and an ANSI 0–15 palette; the
+  remaining 240 palette entries come from
+  `ghostty_color_palette_default()`.
+- Scrollback limits (`SCROLLBACK_MAX_BYTES`, `SCROLLBACK_MAX_LINES`).
+- Default cursor block, blinking disabled (no idle timer).
+- Callbacks for `write_pty` (all VT query replies), title changes, bell,
+  clipboard write/read (OSC 52 and Kitty clipboard protocol), size reports,
+  color-scheme reports (`dark`/`light`), and synchronized-output render holds
+  (mode 2026).
+
+`term_update_render()` calls `ghostty_render_state_update()` and returns the
+dirty state. While mode 2026 holds rendering, updates are deferred; resize and
+terminal reset release the hold. `term_render_clean()` is called only after a
+frame is successfully presented.
+
+Key input is mapped from SDL scancodes to logical `GhosttyKey` values and
+encoded by libghostty-vt, which owns legacy, application-cursor/keypad,
+`modifyOtherKeys`, and Kitty keyboard protocol behavior. The encoder options
+are re-read from terminal state before every key/mouse event. Printable text
+(including IME commits) arrives through `SDL_EVENT_TEXT_INPUT` and is written
+as UTF-8. Mouse button/motion/wheel events are encoded by
+`ghostty_mouse_encoder_*` when the application enabled mouse reporting;
+otherwise they drive local selection/scrolling.
+
+Selection is stored in the terminal as libghostty-vt grid references
+(`GHOSTTY_TERMINAL_OPT_SELECTION`) from viewport points, so the render state
+itself reports selected cells/row ranges. Copy uses a `GhosttyFormatter` with
+`FORMAT_PLAIN`, selection, unwrap, and trim; the resulting buffer is freed with
+`ghostty_free()`.
+
+### Rendering (`renderer.c`)
+
+The renderer is event-driven and does not parse escape sequences. It reads
+colors, cursor state, row selection ranges, cells, styles, and graphemes from
+`GhosttyRenderState`.
+
+- **Retained screen target:** rows are drawn into an offscreen
+  `SDL_TEXTUREACCESS_TARGET` texture sized to the window. A frame copies that
+  texture to the window backbuffer and presents once. On partial updates only
+  dirty rows (and the old/new cursor rows) are redrawn; on full invalidation
+  (resize, theme/font change, selection change, full dirty state) the whole
+  texture is cleared and redrawn.
+- **Glyph atlas/cache:** an `RGBA32` 1024×1024 alpha-coverage atlas texture is
+  allocated lazily once. A fixed open-addressing hash cache (4096 entries)
+  keys glyphs by `(codepoint, font style)`. New glyphs are rasterized with
+  `stb_truetype` into a reusable scratch buffer and uploaded as a sub-rectangle.
+  If the atlas fills, the cache and shelf allocator reset rather than growing
+  memory indefinitely. Per-cell lookup does no allocation.
+- **Cell data reuse:** row iterator and row-cells handles are created once and
+  reused. Base graphemes use a 32-codepoint stack buffer; only a rarer longer
+  grapheme falls back to a temporary heap buffer.
+- **Attributes:** bold/italic select the loaded face; faint blends toward the
+  cell background; inverse swaps colors; invisible suppresses glyphs; single,
+  double, curly/dotted/dashed underlines are drawn as line variants;
+  strikethrough and overline are drawn. Explicit cell backgrounds are filled
+  only where needed. Selection uses the row range and a theme selection color.
+- **Cursor:** block cursor is integrated into the cell draw so text is drawn
+  in the background color; bar, underline, and hollow-block cursors are drawn
+  on top. Moving the cursor marks both the previous and current rows dirty.
+  Blinking mode is intentionally drawn solid.
+- **Missing glyphs:** the renderer tries U+FFFD and otherwise draws a thin
+  frame so missing characters are visible instead of silently dropped.
+
+Fonts are reloaded only when the display pixel scale changes (for example,
+moving between Retina and non-Retina displays); changing scale clears the
+atlas and forces a full redraw.
+
+### Platform layer
+
+`platform.h` exposes only PTY/process operations: spawn, blocking/timeout
+read, wake, write, resize, wait, terminate, free. It takes a UTF-8 argv array
+and `TERM` string and returns bytes; it has no SDL or rendering types. POSIX
+sets up a new session and controlling terminal, closes inherited descriptors,
+resets child signal handlers, sets `TERM`/`COLORTERM`/`TERM_PROGRAM*`, and
+executes the command. Windows uses `CreatePseudoConsole` and a process created
+with `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`.
+
+### Ownership and errors
+
+- Every `*_new`/`*_create` has a matching free in cleanup paths.
+- libghostty-vt allocated buffers (formatter output) are freed with
+  `ghostty_free()` and the same allocator; all other allocations use the C
+  runtime.
+- `term_init`, `renderer_init`, `font_load`, `config_load`, and `pty_spawn`
+  take explicit error buffers and report failure rather than partially
+  initializing.
+- Config errors (unknown keys, invalid values) are fatal with file line
+  context; a missing config file is treated as defaults.
+- I/O errors and allocation failures are checked; failure to render a frame
+  leaves dirty state intact so the next event retries.
+
+## Testing
+
+CTest targets are described in the README. Unit tests link only `termo_core`
+(no SDL) for VT/PTY/font/config; `render` uses SDL's dummy software renderer
+and reads back pixels; `compat` runs real tmux and Neovim processes through the
+same terminal core; `app_smoke` runs the real executable under SDL's dummy
+driver. The complete suite runs in a few seconds.
