@@ -13,8 +13,8 @@ sequences, and the platform layer does not know about rendering.
 | `src/app.c` | SDL window/renderer lifecycle, event loop, input mapping, selection gestures, clipboard integration, PTY reader thread and wake queue, resize propagation. |
 | `src/config.c/.h` | Defaults and strict `key = value` config parser. |
 | `src/term.c/.h` | libghostty-vt lifecycle: terminal options/callbacks, render state updates, key/mouse/focus encoders, selection, formatter text extraction, paste, scrolling, theme colors. No SDL dependency. |
-| `src/renderer.c/.h` | SDL3 renderer: font loading (`stb_truetype`), glyph atlas/cache, dirty-row drawing to a retained screen texture, cursor, selection, attributes, present. Consumes only `GhosttyRenderState`. |
-| `src/font.c/.h` | Portable font discovery/loading, metrics, glyph rasterization. |
+| `src/renderer.c/.h` | SDL3 renderer: text glyph atlas/cache (`stb_truetype`), lazy color-emoji atlas (FreeType), dirty-row drawing to a retained screen texture, cursor, selection, attributes, background/palette change invalidation, present. Consumes only `GhosttyRenderState`. |
+| `src/font.c/.h` | Portable JetBrains-only font discovery/loading, metrics, glyph rasterization, lazy system color-emoji face via FreeType. |
 | `src/platform.h` | Small PTY/process interface shared by POSIX and Windows. |
 | `src/platform_posix.c` | POSIX PTY creation (`posix_openpt`), `fork`/`execvp`, nonblocking I/O, cancel pipe, `TIOCSWINSZ`, `SIGWINCH` via kernel, lifecycle. |
 | `src/platform_win32.c` | ConPTY process creation, overlapped pipe reads with wake/timeout, resize, termination. Unverified; see `PLATFORM.md`. |
@@ -95,7 +95,19 @@ Selection is stored in the terminal as libghostty-vt grid references
 (`GHOSTTY_TERMINAL_OPT_SELECTION`) from viewport points, so the render state
 itself reports selected cells/row ranges. Copy uses a `GhosttyFormatter` with
 `FORMAT_PLAIN`, selection, unwrap, and trim; the resulting buffer is freed with
-`ghostty_free()`.
+`ghostty_free()`. Releasing the mouse after a drag copies the selection to the
+clipboard automatically.
+
+Links are resolved by `term_link_at()`: first an OSC 8 URI via
+`ghostty_grid_ref_hyperlink_uri()`, then a plain http(s)/www URL scan of the
+row using grid-ref graphemes. `Cmd+click` (macOS) or `Ctrl+click` opens the URL
+with `SDL_OpenURL()`; the mouse cursor switches to a hand over clickable links.
+
+Startup modes: passing a command (`--`/`-e`) always runs that command directly
+(script/default-terminal use). With no command, `startup = auto` on macOS runs
+a login shell that executes `tmux attach` and falls back to `tmux new-session`
+if no session exists; `startup = shell` forces the login shell and
+`startup = tmux` forces tmux on all platforms.
 
 ### Rendering (`renderer.c`)
 
@@ -107,8 +119,14 @@ colors, cursor state, row selection ranges, cells, styles, and graphemes from
   `SDL_TEXTUREACCESS_TARGET` texture sized to the window. A frame copies that
   texture to the window backbuffer and presents once. On partial updates only
   dirty rows (and the old/new cursor rows) are redrawn; on full invalidation
-  (resize, theme/font change, selection change, full dirty state) the whole
-  texture is cleared and redrawn.
+  (resize, theme/font change, selection change, full dirty state, or any render
+  state default/palette color change such as OSC 4/10/11) the whole texture is
+  cleared and redrawn. Color changes are detected explicitly because
+  libghostty-vt can update colors without setting the grid dirty flag.
+- **Color emoji:** a separate lazily allocated premultiplied RGBA atlas/cache
+  stores simple color emoji rasterized by FreeType from the system emoji font
+  at the cell height. The renderer checks the cell's wide property and draws
+  emoji across 1–2 cells, centered vertically.
 - **Glyph atlas/cache:** an `RGBA32` 1024×1024 alpha-coverage atlas texture is
   allocated lazily once. A fixed open-addressing hash cache (4096 entries)
   keys glyphs by `(codepoint, font style)`. New glyphs are rasterized with

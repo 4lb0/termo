@@ -19,6 +19,12 @@ typedef enum {
   TERMO_OPTION_AS_ALT_RIGHT = 3,
 } TermoOptionAsAlt;
 
+typedef enum {
+  TERMO_STARTUP_AUTO = 0,  /* tmux on macOS app launch, shell elsewhere */
+  TERMO_STARTUP_SHELL = 1, /* always start the configured login shell */
+  TERMO_STARTUP_TMUX = 2,  /* tmux attach, or new-session if none exists */
+} TermoStartup;
+
 typedef struct {
   float font_size;
   char font_family[64];
@@ -28,6 +34,7 @@ typedef struct {
   size_t scrollback_bytes;
   char shell[512];
   TermoOptionAsAlt option_as_alt;
+  TermoStartup startup;
 } TermoConfig;
 
 void termo_config_defaults(TermoConfig *config);

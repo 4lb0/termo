@@ -25,18 +25,20 @@ be compiled or executed in the current environment. See
 | CMake | 3.21+ | Build system and CTest |
 | SDL3 | 3.2+ (validated 3.4.20) | Window, input, clipboard, SDL renderer |
 | libghostty-vt | 1.1.0 | VT parser, terminal state, render state, key/mouse encoders, selection, formatter |
-| stb_truetype | v1.28 (vendored) | Font loading and glyph rasterization |
+| stb_truetype | v1.28 (vendored) | Font loading and monochrome glyph rasterization |
+| FreeType | 2.15 (validated 2.15.0) | Lazily loaded system color-emoji rasterization |
 | Zig | 0.17.x (only to build libghostty-vt from source) | Builds libghostty-vt |
 
 No Qt/GTK/Electron/WebView, no font shaper library, and no background service.
-Linux additionally links `libm` and `libutil` when available.
+Linux additionally links `libm` and `libutil` when available. macOS bundles
+FreeType and its non-system libraries (libpng/brotli) inside the app.
 
 ### Installing dependencies
 
 macOS:
 
 ```sh
-brew install cmake ninja sdl3 zig
+brew install cmake ninja sdl3 freetype zig
 brew install --cask font-jetbrains-mono-nerd-font
 curl -LO https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0.tar.gz
 tar -xzf libghostty-vt-1.1.0.tar.gz
@@ -44,17 +46,18 @@ cd libghostty-vt-1.1.0
 zig build -Doptimize=ReleaseFast --prefix "$HOME/.local"
 ```
 
-Linux: install CMake, a C compiler, SDL3 development packages, and a JetBrains
+Linux: install CMake, a C compiler, SDL3 and FreeType development packages, a
+system color emoji font (Noto Color Emoji for simple emojis), and a JetBrains
 Mono Nerd Font (for example from
 [nerdfonts.com](https://www.nerdfonts.com/font-downloads) or your package
 manager), then build libghostty-vt the same way with Zig 0.17. CMake
 automatically adds `$HOME/.local` to `CMAKE_PREFIX_PATH` when it exists;
 otherwise pass `-DCMAKE_PREFIX_PATH=/path/to/prefix`.
 
-Windows: use MSVC (or a MinGW toolchain), install SDL3, libghostty-vt 1.1.0,
-and JetBrainsMono Nerd Font Mono, then pass the CMake install prefixes via
-`-DCMAKE_PREFIX_PATH`. The Windows layer is currently unverified; see
-[docs/PLATFORM.md](docs/PLATFORM.md).
+Windows: use MSVC (or a MinGW toolchain), install SDL3, FreeType,
+libghostty-vt 1.1.0, Segoe UI Emoji (system), and JetBrainsMono Nerd Font Mono,
+then pass the CMake install prefixes via `-DCMAKE_PREFIX_PATH`. The Windows
+layer is currently unverified; see [docs/PLATFORM.md](docs/PLATFORM.md).
 
 ## Build and run
 
@@ -100,6 +103,7 @@ CLI options:
 --font-path PATH    Explicit regular font file
 --font-size N       Font size in points
 --shell PATH        Shell to launch (default: $SHELL; COMSPEC on Windows)
+--startup MODE      auto, shell or tmux
 -e, --              Run the following command instead of a shell
 -h, --help          Show help
 --version           Show version
@@ -119,7 +123,15 @@ scrollback_lines = 10000  # 0 = unlimited
 scrollback_bytes = 10485760 # 0 = disable scrollback
 # shell = /bin/zsh
 option_as_alt = false     # macOS: false | true | left | right
+startup = auto            # auto | shell | tmux
 ```
+
+`startup = auto` (default) runs `tmux attach` and falls back to
+`tmux new-session` when the app is opened without a command on macOS; elsewhere
+it starts the login shell. `startup = shell` always starts the login shell,
+`startup = tmux` always uses tmux. Whenever a command is passed (`termo --
+script.sh ...`, `termo -e ...`) it is executed directly and startup mode is
+ignored, so termo can be used as a default terminal for scripts/commands.
 
 Termo is intentionally **JetBrains Mono only**. Font discovery searches common
 macOS/Linux/Windows font directories for the configured JetBrains family
@@ -131,7 +143,9 @@ font name table). Bold, italic, and bold-italic sibling files are loaded when
 found; otherwise the regular face is reused.
 
 Spaces and other blank Unicode codepoints are rendered as empty glyphs and
-never as replacement characters.
+never as replacement characters. Simple color emoji are rasterized lazily from
+the system emoji font (Apple Color Emoji / Noto Color Emoji / Segoe UI Emoji);
+Text remains JetBrains Mono. Complex emoji sequences are not shaped yet.
 
 ## Keys and mouse
 
@@ -144,9 +158,13 @@ never as replacement characters.
   three lines, or is reported to applications when mouse reporting is active.
 - Drag with the left button to select. `Shift+drag` selects even while an
   application has mouse reporting enabled. Selection text is extracted with
-  libghostty-vt's formatter. Paste uses bracketed paste and Kitty paste events
-  when enabled; unsafe clipboard content (line breaks outside bracketed paste
-  or embedded control sequences) asks for confirmation.
+  libghostty-vt's formatter and **copied to the clipboard automatically on
+  release**. Paste uses bracketed paste and Kitty paste events when enabled;
+  unsafe clipboard content (line breaks outside bracketed paste or embedded
+  control sequences) asks for confirmation.
+- Clickable links: `Cmd+click` on macOS or `Ctrl+click` on Linux/Windows opens
+  OSC 8 hyperlinks and plain `http://`, `https://`, and `www.` URLs under the
+  cursor. The pointer becomes a hand over clickable links.
 - Focus in/out is reported only when the application enabled mode 1004.
 
 ## Documentation
@@ -165,13 +183,15 @@ never as replacement characters.
   alternate screen, resize, scrollback/viewport, legacy/Kitty key encoding,
   mouse encoding, focus reporting, bracketed/unsafe paste, title/bell,
   OSC 52 clipboard write/read, synchronized output render holds, selection
-  extraction, bounded scrollback on large output.
+  extraction, OSC 8/plain URL link detection, bounded scrollback on large output.
 - `pty`: PTY spawn, environment, window size propagation, I/O, child exit status.
 - `font`: JetBrains-only discovery/validation, Nerd Font prompt glyphs (branch
-  and powerline arrow when present), metrics, empty-space rasterization, glyph
-  rasterization at two scales, rejection of non-JetBrains fonts.
+  and powerline arrow when present), metrics, empty-space rasterization, color
+  emoji rasterization, glyph rasterization at two scales, rejection of
+  non-JetBrains fonts.
 - `render`: headless SDL software renderer pixel checks (background, text,
-  truecolor, four spaces rendering as blank cells) and readback. Set
+  truecolor, four spaces rendering as blank cells, color emoji, decomposed
+  accents, OSC 11 background repaint) and readback. Set
   `TERMO_TEST_REAL_DISPLAY=1` to run it on the real macOS display driver.
 - `compat`: real `tmux` session with panes, resize propagation, prefix+arrow
   pane navigation, and editing/saving a file with `nvim` inside tmux. Skips
@@ -182,10 +202,11 @@ never as replacement characters.
 ## Known limitations
 
 See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the full list. The main
-ones: OSC 8 hyperlinks are parsed by the VT engine but are not clickable or
-styled; Kitty graphics placements and images are not drawn; no ligatures or
-full OpenType shaping for complex scripts; no color emoji support; cursor
-blinking is drawn solid to avoid idle timers; single window only; no runtime
-config reload; OSC 52 clipboard reads/writes are performed without a permission
-prompt; Linux and Windows layers are implemented but unverified in this
-environment.
+ones: simple color emoji work, but complex emoji sequences (ZWJ families,
+flags, skin-tone modifiers, keycaps) are not shaped; Kitty graphics placements
+and images are not drawn; no ligatures or full OpenType shaping for complex
+scripts; cursor blinking is drawn solid to avoid idle timers; single window
+only; no runtime config reload; OSC 52 clipboard reads/writes are performed
+without a permission prompt; plain URL detection recognizes http(s)/www URLs
+(not arbitrary schemes); Linux and Windows layers are implemented but
+unverified in this environment.

@@ -22,6 +22,7 @@ int main(void) {
   CHECK(c.scrollback_lines == 10000);
   CHECK(c.scrollback_bytes == 10u * 1024u * 1024u);
   CHECK(c.option_as_alt == TERMO_OPTION_AS_ALT_FALSE);
+  CHECK(c.startup == TERMO_STARTUP_AUTO);
 
   CHECK(termo_config_parse_line(&c, "theme = light # comment\n", 1, err,
                                 sizeof(err)));
@@ -40,6 +41,13 @@ int main(void) {
   CHECK(termo_config_parse_line(&c, "option_as_alt = true", 6, err,
                                 sizeof(err)));
   CHECK(c.option_as_alt == TERMO_OPTION_AS_ALT_TRUE);
+  CHECK(termo_config_parse_line(&c, "startup = tmux", 6, err, sizeof(err)));
+  CHECK(c.startup == TERMO_STARTUP_TMUX);
+  CHECK(termo_config_parse_line(&c, "startup = shell", 6, err, sizeof(err)));
+  CHECK(c.startup == TERMO_STARTUP_SHELL);
+  CHECK(termo_config_parse_line(&c, "startup = auto", 6, err, sizeof(err)));
+  CHECK(c.startup == TERMO_STARTUP_AUTO);
+  CHECK(!termo_config_parse_line(&c, "startup = nope", 6, err, sizeof(err)));
   CHECK(termo_config_parse_line(&c, "  # only a comment\n", 7, err,
                                 sizeof(err)));
   CHECK(termo_config_parse_line(&c, "\n", 8, err, sizeof(err)));

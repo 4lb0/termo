@@ -20,6 +20,7 @@ static void print_usage(FILE *out) {
           "  --font-path PATH    Explicit regular font file\n"
           "  --font-size N       Font size in points\n"
           "  --shell PATH        Shell to launch (default: $SHELL)\n"
+          "  --startup MODE      auto, shell or tmux\n"
           "  -e, --              Run the following command instead of a shell\n"
           "  -h, --help          Show this help\n"
           "  --version           Show version\n",
@@ -50,12 +51,13 @@ int main(int argc, char **argv) {
   char config_path[1024] = {0};
   bool config_path_set = false;
   bool set_font_size = false, set_font_family = false, set_font_path = false;
-  bool set_theme = false, set_shell = false;
+  bool set_theme = false, set_shell = false, set_startup = false;
   float font_size = config.font_size;
   char font_family[sizeof(config.font_family)] = {0};
   char font_path[sizeof(config.font_path)] = {0};
   char shell[sizeof(config.shell)] = {0};
   TermoTheme theme = config.theme;
+  TermoStartup startup = config.startup;
 
   int i = 1;
   for (; i < argc; i++) {
@@ -117,6 +119,24 @@ int main(int argc, char **argv) {
         return 2;
       }
       set_shell = true;
+    } else if (strcmp(a, "--startup") == 0) {
+      if (++i >= argc) {
+        fprintf(stderr, "%s: --startup requires auto, shell or tmux\n",
+                TERMO_NAME);
+        return 2;
+      }
+      if (strcmp(argv[i], "auto") == 0)
+        startup = TERMO_STARTUP_AUTO;
+      else if (strcmp(argv[i], "shell") == 0)
+        startup = TERMO_STARTUP_SHELL;
+      else if (strcmp(argv[i], "tmux") == 0)
+        startup = TERMO_STARTUP_TMUX;
+      else {
+        fprintf(stderr, "%s: --startup requires auto, shell or tmux\n",
+                TERMO_NAME);
+        return 2;
+      }
+      set_startup = true;
     } else if (a[0] == '-' && a[1] != '\0') {
       fprintf(stderr, "%s: unknown option '%s'\n", TERMO_NAME, a);
       print_usage(stderr);
@@ -143,6 +163,7 @@ int main(int argc, char **argv) {
   if (set_font_path) snprintf(config.font_path, sizeof(config.font_path), "%s", font_path);
   if (set_theme) config.theme = theme;
   if (set_shell) snprintf(config.shell, sizeof(config.shell), "%s", shell);
+  if (set_startup) config.startup = startup;
 
   const char *const *command = (i < argc) ? (const char *const *)&argv[i] : NULL;
   char err[512] = {0};

@@ -47,6 +47,31 @@ int main(void) {
   CHECK(bm.width == 0 && bm.height == 0);
   CHECK(bm.bitmap == NULL);
   termo_glyph_bitmap_free(&bm);
+
+  /* Simple color emoji via the lazily loaded system emoji font. */
+  const char *emoji_path = getenv("TERMO_EMOJI_FONT");
+  if (!emoji_path) emoji_path = "/System/Library/Fonts/Apple Color Emoji.ttc";
+  FILE *emoji_probe = fopen(emoji_path, "rb");
+  if (emoji_probe) {
+    fclose(emoji_probe);
+    TermoColorGlyph cg;
+    CHECK(termo_font_rasterize_emoji(&font, 0x1F600, font.cell_height, &cg));
+    CHECK(cg.rgba != NULL);
+    CHECK(cg.width > 0 && cg.height > 0);
+    bool opaque_color = false;
+    for (int i = 0; i < cg.width * cg.height; i++) {
+      uint8_t r = cg.rgba[i * 4 + 0];
+      uint8_t g = cg.rgba[i * 4 + 1];
+      uint8_t b = cg.rgba[i * 4 + 2];
+      uint8_t a = cg.rgba[i * 4 + 3];
+      if (a > 200 && r > 150 && g > 80 && b < 120) {
+        opaque_color = true;
+        break;
+      }
+    }
+    CHECK(opaque_color);
+    termo_color_glyph_free(&cg);
+  }
   termo_font_free(&font);
 
   CHECK(termo_font_load(&font, &cfg, 2.0f, err, sizeof(err)));

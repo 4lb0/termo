@@ -88,4 +88,8 @@ void term_free_text(char *text);
 
 bool term_title(const Term *term, char *buf, size_t cap);
 
+/* Return a malloc'd URL at the viewport cell: OSC 8 hyperlink if present,
+ * otherwise a plain http(s):// or www. URL on that row. NULL if none. */
+char *term_link_at(Term *term, int col, int row);
+
 #endif

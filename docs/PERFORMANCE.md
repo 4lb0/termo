@@ -17,9 +17,12 @@ target hardware before drawing conclusions.
 | `libSDL3.0.dylib` (runtime dependency) | 2,539,536 bytes (~2.4 MiB) |
 | Ad-hoc tar.gz of executable + both dylibs (uncompressed ~4.9 MiB) | 1,810,483 bytes (~1.7 MiB) |
 
-The executable itself links SDL3 and libghostty-vt dynamically; no app bundle
-or installer packaging exists yet. `stb_truetype` is compiled into the binary
-and does not add a runtime dependency.
+The executable itself links SDL3, libghostty-vt, and FreeType dynamically (the
+macOS app bundle now bundles those dylibs and their non-system deps); the
+measurements above were taken before FreeType/color-emoji support was added.
+`stb_truetype` is compiled into the binary and does not add a runtime
+dependency. FreeType and the emoji face load lazily only on first emoji, so
+startup and non-emoji idle memory are unaffected.
 
 ## Startup
 

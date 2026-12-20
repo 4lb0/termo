@@ -10,6 +10,15 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb/stb_truetype.h"
 
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
+typedef struct {
+  FT_Library lib;
+  FT_Face face;
+  int pixel_size;
+} EmojiState;
+
 typedef struct {
   stbtt_fontinfo info;
   bool valid;
@@ -381,6 +390,13 @@ void termo_font_free(TermoFont *font) {
   }
   free(font->info_storage);
   font->info_storage = NULL;
+  EmojiState *es = font->emoji_state;
+  if (es) {
+    if (es->face) FT_Done_Face(es->face);
+    if (es->lib) FT_Done_FreeType(es->lib);
+    free(es);
+    font->emoji_state = NULL;
+  }
 }
 
 static const stbtt_fontinfo *style_info(const TermoFont *font,
@@ -435,4 +451,103 @@ void termo_glyph_bitmap_free(TermoGlyphBitmap *bitmap) {
   if (!bitmap) return;
   free(bitmap->bitmap);
   bitmap->bitmap = NULL;
+}
+
+static EmojiState *emoji_state_init(TermoFont *font) {
+  EmojiState *es = calloc(1, sizeof(*es));
+  if (!es) return NULL;
+  if (FT_Init_FreeType(&es->lib) != 0) {
+    free(es);
+    return NULL;
+  }
+  const char *env_path = getenv("TERMO_EMOJI_FONT");
+  const char *paths[10];
+  size_t np = 0;
+  if (env_path && env_path[0]) paths[np++] = env_path;
+  paths[np++] = "/System/Library/Fonts/Apple Color Emoji.ttc";
+  paths[np++] = "/System/Library/Fonts/Supplemental/Apple Color Emoji.ttc";
+  paths[np++] = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf";
+  paths[np++] = "/usr/share/fonts/noto/NotoColorEmoji.ttf";
+  paths[np++] = "/usr/share/fonts/truetype/noto/NotoColorEmoji-Regular.ttf";
+  paths[np++] = "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf";
+  paths[np++] = "C:\\Windows\\Fonts\\seguiemj.ttf";
+  paths[np++] = "C:\\Windows\\Fonts\\seguisym.ttf";
+  for (size_t i = 0; i < np; i++) {
+    if (!paths[i] || !paths[i][0]) continue;
+    if (FT_New_Face(es->lib, paths[i], 0, &es->face) == 0) break;
+  }
+  if (!es->face) {
+    FT_Done_FreeType(es->lib);
+    free(es);
+    return NULL;
+  }
+  es->pixel_size = 0;
+  font->emoji_state = es;
+  return es;
+}
+
+bool termo_font_rasterize_emoji(TermoFont *font, uint32_t codepoint,
+                                int pixel_size, TermoColorGlyph *out) {
+  memset(out, 0, sizeof(*out));
+  if (!font || pixel_size < 4) return false;
+  EmojiState *es = font->emoji_state;
+  if (!es) es = emoji_state_init(font);
+  if (!es || !es->face) return false;
+  FT_UInt glyph = FT_Get_Char_Index(es->face, (FT_ULong)codepoint);
+  if (glyph == 0) return false;
+  if (es->pixel_size != pixel_size) {
+    if (es->face->num_fixed_sizes > 0) {
+      /* Bitmap-only color fonts (Apple Color Emoji, CBDT/sbix) only accept
+       * discrete strikes. Pick the strike whose line height best matches the
+       * requested pixel size (bitmap sides are roughly 0.75 * line height). */
+      int best = 0;
+      int best_diff = 0x7fffffff;
+      int want = pixel_size * 4 / 3;
+      for (int i = 0; i < es->face->num_fixed_sizes; i++) {
+        int h = es->face->available_sizes[i].height;
+        int diff = h > want ? h - want : want - h;
+        if (diff < best_diff) {
+          best_diff = diff;
+          best = i;
+        }
+      }
+      if (FT_Select_Size(es->face, best) != 0) return false;
+    } else if (FT_Set_Pixel_Sizes(es->face, 0, (FT_UInt)pixel_size) != 0) {
+      return false;
+    }
+    es->pixel_size = pixel_size;
+  }
+  if (FT_Load_Glyph(es->face, glyph, FT_LOAD_COLOR | FT_LOAD_RENDER) != 0)
+    return false;
+  FT_Bitmap *b = &es->face->glyph->bitmap;
+  if (b->width == 0 || b->rows == 0) return false;
+  if (b->pixel_mode != FT_PIXEL_MODE_BGRA) return false;
+  int w = (int)b->width;
+  int h = (int)b->rows;
+  uint8_t *rgba = malloc((size_t)w * (size_t)h * 4u);
+  if (!rgba) return false;
+  for (int y = 0; y < h; y++) {
+    const uint8_t *src;
+    if (b->pitch >= 0)
+      src = b->buffer + (size_t)y * (size_t)b->pitch;
+    else
+      src = b->buffer + (size_t)(h - 1 - y) * (size_t)(-b->pitch);
+    uint8_t *dst = rgba + (size_t)y * (size_t)w * 4u;
+    for (int x = 0; x < w; x++) {
+      dst[x * 4 + 0] = src[x * 4 + 2];
+      dst[x * 4 + 1] = src[x * 4 + 1];
+      dst[x * 4 + 2] = src[x * 4 + 0];
+      dst[x * 4 + 3] = src[x * 4 + 3];
+    }
+  }
+  out->rgba = rgba;
+  out->width = w;
+  out->height = h;
+  return true;
+}
+
+void termo_color_glyph_free(TermoColorGlyph *glyph) {
+  if (!glyph) return;
+  free(glyph->rgba);
+  glyph->rgba = NULL;
 }

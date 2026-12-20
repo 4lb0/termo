@@ -19,6 +19,7 @@ void termo_config_defaults(TermoConfig *c) {
   c->scrollback_lines = 10000;
   c->scrollback_bytes = 10u * 1024u * 1024u;
   c->option_as_alt = TERMO_OPTION_AS_ALT_FALSE;
+  c->startup = TERMO_STARTUP_AUTO;
 }
 
 bool termo_config_default_path(char *path, size_t cap) {
@@ -172,6 +173,18 @@ bool termo_config_parse_line(TermoConfig *c, const char *raw, int line_no,
       snprintf(err, err_cap,
                "config line %d: option_as_alt must be false, true, left, right",
                line_no);
+      return false;
+    }
+  } else if (strcmp(key, "startup") == 0) {
+    if (strcmp(value, "auto") == 0) {
+      c->startup = TERMO_STARTUP_AUTO;
+    } else if (strcmp(value, "shell") == 0) {
+      c->startup = TERMO_STARTUP_SHELL;
+    } else if (strcmp(value, "tmux") == 0) {
+      c->startup = TERMO_STARTUP_TMUX;
+    } else {
+      snprintf(err, err_cap,
+               "config line %d: startup must be auto, shell or tmux", line_no);
       return false;
     }
   } else {

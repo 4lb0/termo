@@ -150,6 +150,44 @@ int main(void) {
   CHECK(base_non_bg > 0);
   CHECK(prev_non_bg == 0);
 
+  /* Simple color emoji renders in two-cell width with real colors. */
+  term_write(term,
+             (const uint8_t *)"\x1b[2J\x1b[H\x1b[?25l" "\xf0\x9f\x98\x80", 17);
+  dirty = term_update_render(term);
+  renderer_invalidate(r);
+  CHECK(renderer_draw(r, term_render_state(term), dirty, (uint16_t)cols,
+                      (uint16_t)rows));
+  term_render_clean(term);
+  shot = NULL;
+  CHECK(renderer_readback(r, &shot));
+  int colorful = 0;
+  for (int y = 0; y < shot->h; y++) {
+    for (int x = 0; x < shot->w; x++) {
+      uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
+      if (!SDL_ReadSurfacePixel(shot, x, y, &pr, &pg, &pb, &pa)) continue;
+      if (pr > 120 && pg > 60 && pb < 120 && (int)pr - (int)pb > 50)
+        colorful++;
+    }
+  }
+  SDL_DestroySurface(shot);
+  CHECK(colorful > 30);
+
+  /* Changing default background (e.g. OSC 11 from a TUI) must repaint empty
+   * rows too, even when libghostty-vt reports dirty == FALSE. */
+  term_write(term, (const uint8_t *)"\x1b]11;#303030\x1b\\", 14);
+  (void)term_update_render(term);
+  CHECK(renderer_draw(r, term_render_state(term),
+                      GHOSTTY_RENDER_STATE_DIRTY_FALSE, (uint16_t)cols,
+                      (uint16_t)rows));
+  term_render_clean(term);
+  shot = NULL;
+  CHECK(renderer_readback(r, &shot));
+  uint8_t br2 = 0, bg2 = 0, bb2 = 0, ba2 = 0;
+  CHECK(SDL_ReadSurfacePixel(shot, shot->w - 1, shot->h - 1, &br2, &bg2, &bb2,
+                             &ba2));
+  SDL_DestroySurface(shot);
+  CHECK(br2 == 0x30 && bg2 == 0x30 && bb2 == 0x30);
+
   renderer_free(r);
   term_free(term);
   SDL_DestroyRenderer(sdl);

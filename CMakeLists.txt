@@ -20,6 +20,7 @@ endif()
 
 find_package(SDL3 3.2 CONFIG REQUIRED)
 find_package(ghostty-vt 1.1 CONFIG REQUIRED)
+find_package(Freetype REQUIRED)
 # The ghostty-vt package exports both an rpath linker option and its library
 # directory, which makes CMake pass a duplicate -rpath and ld warns. Keep the
 # directory (CMake derives the build rpath from it) and drop the duplicate.
@@ -40,7 +41,7 @@ add_library(termo_core STATIC
 )
 target_include_directories(termo_core PUBLIC src)
 target_include_directories(termo_core PRIVATE third_party)
-target_link_libraries(termo_core PUBLIC ghostty-vt::ghostty-vt)
+target_link_libraries(termo_core PUBLIC ghostty-vt::ghostty-vt Freetype::Freetype)
 if(UNIX AND NOT APPLE)
   target_link_libraries(termo_core PUBLIC m)
   find_library(TERMO_UTIL_LIBRARY util)
@@ -82,6 +83,7 @@ if(APPLE)
       -DEXE=$<TARGET_FILE:termo>
       -DGHOSTTY_LIB=$<TARGET_FILE:ghostty-vt::ghostty-vt>
       -DSDL_LIB=$<TARGET_FILE:SDL3::SDL3>
+      -DFREETYPE_LIB=$<TARGET_FILE:Freetype::Freetype>
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BundleDeps.cmake"
     VERBATIM
   )
@@ -116,6 +118,7 @@ if(BUILD_TESTING)
 
   add_executable(test_font tests/test_font.c src/font.c src/config.c)
   target_include_directories(test_font PRIVATE src third_party)
+  target_link_libraries(test_font PRIVATE Freetype::Freetype)
   if(UNIX AND NOT APPLE)
     target_link_libraries(test_font PRIVATE m)
   endif()

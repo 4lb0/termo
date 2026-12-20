@@ -24,9 +24,16 @@ typedef struct {
 } TermoGlyphBitmap;
 
 typedef struct {
+  uint8_t *rgba; /* straight/premultiplied RGBA as returned by the emoji font */
+  int width;
+  int height;
+} TermoColorGlyph;
+
+typedef struct {
   unsigned char *data[TERMO_FONT_STYLE_COUNT];
   size_t data_len[TERMO_FONT_STYLE_COUNT];
   void *info_storage; /* aligned stbtt_fontinfo array, kept opaque here */
+  void *emoji_state;  /* lazily initialized FreeType emoji face */
   bool available[TERMO_FONT_STYLE_COUNT];
   float pixel_size;
   float scale;
@@ -53,5 +60,11 @@ bool termo_font_has_glyph(const TermoFont *font, TermoFontStyle style,
 bool termo_font_rasterize(const TermoFont *font, TermoFontStyle style,
                           uint32_t codepoint, TermoGlyphBitmap *out);
 void termo_glyph_bitmap_free(TermoGlyphBitmap *bitmap);
+
+/* Lazy-loaded system color emoji rasterizer (FreeType). Returns false if no
+ * emoji font is available or the codepoint has no color glyph. */
+bool termo_font_rasterize_emoji(TermoFont *font, uint32_t codepoint,
+                                int pixel_size, TermoColorGlyph *out);
+void termo_color_glyph_free(TermoColorGlyph *glyph);
 
 #endif

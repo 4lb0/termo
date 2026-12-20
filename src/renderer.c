@@ -6,6 +6,8 @@
 
 #define ATLAS_SIZE 1024
 #define GLYPH_CACHE_SIZE 4096
+#define COLOR_ATLAS_SIZE 1024
+#define COLOR_GLYPH_CACHE_SIZE 1024
 
 typedef struct {
   uint32_t cp;
@@ -16,11 +18,19 @@ typedef struct {
   int16_t xoff, yoff;
 } GlyphEntry;
 
+typedef struct {
+  uint32_t cp;
+  uint8_t valid;
+  int16_t x, y;
+  uint16_t w, h;
+} ColorGlyphEntry;
+
 struct Renderer {
   SDL_Window *window;
   SDL_Renderer *sdl;
   TermoFont font;
   SDL_Texture *atlas;
+  SDL_Texture *color_atlas;
   SDL_Texture *screen;
   GhosttyRenderStateRowIterator rows;
   GhosttyRenderStateRowCells cells;
@@ -29,12 +39,18 @@ struct Renderer {
   int atlas_x;
   int atlas_y;
   int atlas_row_h;
+  int color_atlas_x;
+  int color_atlas_y;
+  int color_atlas_row_h;
   uint8_t *scratch;
   size_t scratch_cap;
   GlyphEntry cache[GLYPH_CACHE_SIZE];
+  ColorGlyphEntry color_cache[COLOR_GLYPH_CACHE_SIZE];
   bool force_full;
   int prev_cursor_y;
   bool prev_cursor_visible;
+  bool have_last_colors;
+  GhosttyRenderStateColors last_colors;
   TermoTheme theme;
   uint8_t sel_r, sel_g, sel_b;
 };
@@ -66,6 +82,13 @@ static void clear_glyph_cache(Renderer *r) {
   r->atlas_x = 1;
   r->atlas_y = 1;
   r->atlas_row_h = 0;
+}
+
+static void clear_color_glyph_cache(Renderer *r) {
+  memset(r->color_cache, 0, sizeof(r->color_cache));
+  r->color_atlas_x = 1;
+  r->color_atlas_y = 1;
+  r->color_atlas_row_h = 0;
 }
 
 static uint32_t glyph_hash(uint32_t cp, uint8_t style) {
@@ -228,8 +251,128 @@ bool renderer_init(Renderer **out, SDL_Window *window, SDL_Renderer *sdl,
     return false;
   }
   clear_glyph_cache(r);
+  clear_color_glyph_cache(r);
   *out = r;
   return true;
+}
+
+static bool is_emoji_candidate(uint32_t cp) {
+  if (cp >= 0x1F000 && cp <= 0x1FAFF) return true;
+  if (cp >= 0x1F1E6 && cp <= 0x1F1FF) return true;
+  if (cp >= 0x2300 && cp <= 0x23FF) return true;
+  if (cp >= 0x2600 && cp <= 0x27BF) return true;
+  if (cp >= 0x2B00 && cp <= 0x2BFF) return true;
+  if (cp == 0x203C || cp == 0x2049 || cp == 0x2139 || cp == 0x24C2 ||
+      cp == 0x25AA || cp == 0x25AB || cp == 0x25B6 || cp == 0x25C0 ||
+      cp == 0x25FB || cp == 0x25FC || cp == 0x25FD || cp == 0x25FE)
+    return true;
+  return false;
+}
+
+static uint32_t color_glyph_hash(uint32_t cp) {
+  return (cp * 2654435761u) & (COLOR_GLYPH_CACHE_SIZE - 1);
+}
+
+static ColorGlyphEntry *color_cache_lookup(Renderer *r, uint32_t cp,
+                                           bool *found) {
+  uint32_t idx = color_glyph_hash(cp);
+  for (uint32_t probe = 0; probe < COLOR_GLYPH_CACHE_SIZE; probe++) {
+    ColorGlyphEntry *e =
+        &r->color_cache[(idx + probe) & (COLOR_GLYPH_CACHE_SIZE - 1)];
+    if (!e->valid) {
+      *found = false;
+      return e;
+    }
+    if (e->cp == cp) {
+      *found = true;
+      return e;
+    }
+  }
+  *found = false;
+  return NULL;
+}
+
+static bool color_glyph_get(Renderer *r, uint32_t cp, ColorGlyphEntry *out) {
+  bool found = false;
+  ColorGlyphEntry *slot = color_cache_lookup(r, cp, &found);
+  if (found) {
+    *out = *slot;
+    return true;
+  }
+  if (!slot) return false;
+  TermoColorGlyph cg;
+  if (!termo_font_rasterize_emoji(&r->font, cp, r->font.cell_height, &cg))
+    return false;
+  if (cg.width + 2 > COLOR_ATLAS_SIZE || cg.height + 2 > COLOR_ATLAS_SIZE) {
+    termo_color_glyph_free(&cg);
+    return false;
+  }
+  if (!r->color_atlas) {
+    r->color_atlas = SDL_CreateTexture(r->sdl, SDL_PIXELFORMAT_RGBA32,
+                                       SDL_TEXTUREACCESS_STATIC,
+                                       COLOR_ATLAS_SIZE, COLOR_ATLAS_SIZE);
+    if (!r->color_atlas) {
+      termo_color_glyph_free(&cg);
+      return false;
+    }
+    SDL_SetTextureBlendMode(r->color_atlas,
+                            SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    SDL_SetTextureScaleMode(r->color_atlas, SDL_SCALEMODE_LINEAR);
+  }
+  if (r->color_atlas_x + cg.width + 1 > COLOR_ATLAS_SIZE) {
+    r->color_atlas_x = 1;
+    r->color_atlas_y += r->color_atlas_row_h + 1;
+    r->color_atlas_row_h = 0;
+  }
+  if (r->color_atlas_y + cg.height + 1 > COLOR_ATLAS_SIZE) {
+    clear_color_glyph_cache(r);
+    slot = color_cache_lookup(r, cp, &found);
+    if (!slot) {
+      termo_color_glyph_free(&cg);
+      return false;
+    }
+  }
+  size_t need = (size_t)cg.width * (size_t)cg.height * 4u;
+  if (!ensure_scratch(r, need)) {
+    termo_color_glyph_free(&cg);
+    return false;
+  }
+  memcpy(r->scratch, cg.rgba, need);
+  SDL_Rect rect = {.x = r->color_atlas_x,
+                   .y = r->color_atlas_y,
+                   .w = cg.width,
+                   .h = cg.height};
+  SDL_UpdateTexture(r->color_atlas, &rect, r->scratch, cg.width * 4);
+  ColorGlyphEntry entry;
+  memset(&entry, 0, sizeof(entry));
+  entry.cp = cp;
+  entry.valid = 1;
+  entry.x = (int16_t)r->color_atlas_x;
+  entry.y = (int16_t)r->color_atlas_y;
+  entry.w = (uint16_t)cg.width;
+  entry.h = (uint16_t)cg.height;
+  r->color_atlas_x += cg.width + 1;
+  if (cg.height > r->color_atlas_row_h) r->color_atlas_row_h = cg.height;
+  termo_color_glyph_free(&cg);
+  *slot = entry;
+  *out = entry;
+  return true;
+}
+
+static void draw_color_emoji(Renderer *r, const ColorGlyphEntry *g, float x,
+                             float y, int cell_w, int cell_h, int span) {
+  if (g->w == 0 || g->h == 0) return;
+  int total_w = cell_w * span;
+  int side = cell_h < total_w ? cell_h : total_w;
+  if (side <= 0) return;
+  float dx = x + (float)(total_w - side) / 2.0f;
+  float dy = y + (float)(cell_h - side) / 2.0f;
+  SDL_FRect src = {.x = (float)g->x,
+                   .y = (float)g->y,
+                   .w = (float)g->w,
+                   .h = (float)g->h};
+  SDL_FRect dst = {.x = dx, .y = dy, .w = (float)side, .h = (float)side};
+  SDL_RenderTexture(r->sdl, r->color_atlas, &src, &dst);
 }
 
 void renderer_free(Renderer *r) {
@@ -237,6 +380,7 @@ void renderer_free(Renderer *r) {
   if (r->rows) ghostty_render_state_row_iterator_free(r->rows);
   if (r->cells) ghostty_render_state_row_cells_free(r->cells);
   if (r->atlas) SDL_DestroyTexture(r->atlas);
+  if (r->color_atlas) SDL_DestroyTexture(r->color_atlas);
   if (r->screen) SDL_DestroyTexture(r->screen);
   free(r->scratch);
   termo_font_free(&r->font);
@@ -250,10 +394,25 @@ bool renderer_reload_font(Renderer *r, const TermoConfig *config,
   termo_font_free(&r->font);
   r->font = next;
   clear_glyph_cache(r);
+  clear_color_glyph_cache(r);
   set_sel_color(r, config->theme);
   r->force_full = true;
   r->prev_cursor_y = -1;
+  r->have_last_colors = false;
   return true;
+}
+
+static bool rgb_equal(GhosttyColorRgb a, GhosttyColorRgb b) {
+  return a.r == b.r && a.g == b.g && a.b == b.b;
+}
+
+static bool colors_equal(const GhosttyRenderStateColors *a,
+                         const GhosttyRenderStateColors *b) {
+  return rgb_equal(a->background, b->background) &&
+         rgb_equal(a->foreground, b->foreground) &&
+         rgb_equal(a->cursor, b->cursor) &&
+         a->cursor_has_value == b->cursor_has_value &&
+         memcmp(a->palette, b->palette, sizeof(a->palette)) == 0;
 }
 
 int renderer_cell_width(const Renderer *r) { return r->font.cell_width; }
@@ -350,32 +509,54 @@ static void draw_cell(Renderer *r, GhosttyRenderStateRowCells cells,
   }
 
   if (cp_len > 0 && !(has_style && (style->flags & GHOSTTY_STYLE_FLAG_INVISIBLE))) {
-    TermoFontStyle fs = TERMO_FONT_REGULAR;
-    bool bold = has_style && (style->flags & GHOSTTY_STYLE_FLAG_BOLD);
-    bool italic = has_style && (style->flags & GHOSTTY_STYLE_FLAG_ITALIC);
-    if (bold && italic) fs = TERMO_FONT_BOLD_ITALIC;
-    else if (bold) fs = TERMO_FONT_BOLD;
-    else if (italic) fs = TERMO_FONT_ITALIC;
+    GhosttyCell raw_cell = 0;
+    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+    if (ghostty_render_state_row_cells_get(
+            cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW,
+            &raw_cell) == GHOSTTY_SUCCESS) {
+      ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_WIDE, &wide);
+    }
+    int span_cells = wide == GHOSTTY_CELL_WIDE_WIDE ? 2 : 1;
 
-    SDL_Color fg_sdl = rgb_to_sdl(fg);
-    float baseline = y + (float)r->font.baseline;
-    for (size_t i = 0; i < cp_len; i++) {
-      if (cps[i] == 0) continue;
-      GlyphEntry g;
-      /* Combining marks in a grapheme are positioned relative to the pen after
-       * the base cell. Without this shift, negative xoff puts accents in the
-       * previous cell (decomposed é/ú from macOS/tmux). */
-      float gx = i == 0 ? x : x + (float)cell_w;
-      if (glyph_get(r, fs, cps[i], &g)) {
-        draw_glyph(r, &g, gx, baseline, fg_sdl, last_fg);
-      } else if (i == 0) {
-        SDL_Color box = fg_sdl;
-        box.a = 160;
-        fill_rect(r->sdl, x + 1, y + 1, (float)cell_w - 2, 2, box);
-        fill_rect(r->sdl, x + 1, y + (float)cell_h - 3, (float)cell_w - 2, 2, box);
-        fill_rect(r->sdl, x + 1, y + 1, 2, (float)cell_h - 2, box);
-        fill_rect(r->sdl, x + (float)cell_w - 3, y + 1, 2,
-                  (float)cell_h - 2, box);
+    bool drew_color_emoji = false;
+    if ((is_emoji_candidate(cps[0]) ||
+         (cp_len > 1 && cps[1] == 0xFE0Fu)) &&
+        !(has_style && (style->flags & GHOSTTY_STYLE_FLAG_INVISIBLE))) {
+      ColorGlyphEntry cg;
+      if (color_glyph_get(r, cps[0], &cg)) {
+        draw_color_emoji(r, &cg, x, y, cell_w, cell_h, span_cells);
+        drew_color_emoji = true;
+      }
+    }
+
+    if (!drew_color_emoji) {
+      TermoFontStyle fs = TERMO_FONT_REGULAR;
+      bool bold = has_style && (style->flags & GHOSTTY_STYLE_FLAG_BOLD);
+      bool italic = has_style && (style->flags & GHOSTTY_STYLE_FLAG_ITALIC);
+      if (bold && italic) fs = TERMO_FONT_BOLD_ITALIC;
+      else if (bold) fs = TERMO_FONT_BOLD;
+      else if (italic) fs = TERMO_FONT_ITALIC;
+
+      SDL_Color fg_sdl = rgb_to_sdl(fg);
+      float baseline = y + (float)r->font.baseline;
+      for (size_t i = 0; i < cp_len; i++) {
+        if (cps[i] == 0) continue;
+        GlyphEntry g;
+        /* Combining marks in a grapheme are positioned relative to the pen after
+         * the base cell. Without this shift, negative xoff puts accents in the
+         * previous cell (decomposed é/ú from macOS/tmux). */
+        float gx = i == 0 ? x : x + (float)cell_w;
+        if (glyph_get(r, fs, cps[i], &g)) {
+          draw_glyph(r, &g, gx, baseline, fg_sdl, last_fg);
+        } else if (i == 0) {
+          SDL_Color box = fg_sdl;
+          box.a = 160;
+          fill_rect(r->sdl, x + 1, y + 1, (float)cell_w - 2, 2, box);
+          fill_rect(r->sdl, x + 1, y + (float)cell_h - 3, (float)cell_w - 2, 2, box);
+          fill_rect(r->sdl, x + 1, y + 1, 2, (float)cell_h - 2, box);
+          fill_rect(r->sdl, x + (float)cell_w - 3, y + 1, 2,
+                    (float)cell_h - 2, box);
+        }
       }
     }
   }
@@ -449,6 +630,14 @@ bool renderer_draw(Renderer *r, GhosttyRenderState state,
 
   GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
   ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
+  /* libghostty-vt updates the render-state colors on OSC 4/10/11 but does not
+   * always mark the grid dirty. Treat any color/palette change as a full
+   * redraw so empty rows and written rows never show different backgrounds. */
+  if (!r->have_last_colors || !colors_equal(&colors, &r->last_colors)) {
+    r->force_full = true;
+    r->last_colors = colors;
+    r->have_last_colors = true;
+  }
   GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
   ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
 

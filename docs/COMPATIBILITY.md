@@ -14,8 +14,8 @@ Termo launches children with:
 terminfo entry covering 256-color SGR, alternate screen, scroll regions, cursor
 addressing, keypad/application keys, mouse reporting, and bracketed paste.
 Truecolor is advertised through `COLORTERM=truecolor` (matching standard
-practice). We do not advertise kitty graphics, ligatures, hyperlink UI,
-sixel, or other capabilities the application does not render; the Kitty
+practice). We do not advertise kitty graphics, ligatures, sixel, or other
+capabilities the application does not render; the Kitty
 keyboard protocol and clipboard protocols are negotiated by escape sequences
 and handled by libghostty-vt when applications request them.
 
@@ -40,15 +40,17 @@ and handled by libghostty-vt when applications request them.
 | OSC title (0/2), PWD (7) | Supported | Title updates window title; PWD state available in terminal. |
 | Bell | Supported | Window flash (no audio). |
 | OSC 52 clipboard read/write | Supported | Read/write via SDL clipboard with MIME normalization by libghostty-vt. No permission prompt (see limitations). |
-| OSC 8 hyperlinks | Parsed, not presented | VT engine stores hyperlink references; renderer does not underline/click or expose them. Not advertised in TERM. |
+| OSC 8 hyperlinks + plain URLs | Supported | `Cmd+click` (macOS) or `Ctrl+click` opens OSC 8 URIs and plain http(s)/www URLs via `SDL_OpenURL`; hover shows a hand cursor. Plain URLs trim trailing punctuation. |
 | Synchronized output (mode 2026) | Supported | Render hold defers render-state updates/frames until released; resize/reset releases hold. |
 | Scrollback | Supported | Bounded by configurable line/byte limits; viewport scrolling via wheel, Shift+PageUp/PageDown. |
-| Selection, copy, paste | Supported | Terminal grid-ref selection, selection rendering, plain-text formatter copy, bracketed/unsafe-checked paste. |
+| Selection, copy, paste | Supported | Terminal grid-ref selection, selection rendering, auto-copy to clipboard on release, plain-text formatter copy, bracketed/unsafe-checked paste. |
 | Resizing | Supported | Recomputes grid from font metrics, propagates `TIOCSWINSZ`/`ResizePseudoConsole`, resizes terminal with pixel cell dimensions, redraws. |
 | Device/colour/size queries | Supported | VT replies written through `write_pty`; DA uses library defaults; color scheme reports dark/light; XTWINOPS size and in-band size reports use current cell geometry. |
 | Scrollback compression/snapshots/search | Available in lib, not exposed | No UI/commands; not required for primary workflow compatibility. |
 | Kitty graphics / images | Parsed/stored by lib, not drawn | Renderer does not draw image placements. |
-| Ligatures, color emoji, complex shaping, non-JetBrains fonts | Not supported | JetBrains Mono/Nerd Font variants only (Bold/Italic siblings); no HarfBuzz/emoji font and no fallback families. Missing glyphs show U+FFFD or a frame glyph. |
+| Simple color emoji | Supported | Single-codepoint emoji (+ variation selector) rendered lazily with FreeType from the system emoji font, wide-cell aware, in a separate premultiplied RGBA atlas. |
+| Complex emoji shaping (ZWJ, flags, skin tones, keycaps) | Not supported | Needs HarfBuzz/complex grapheme shaping; currently renders the base glyph only or falls back to JetBrains glyphs. |
+| Ligatures, complex script shaping, non-JetBrains text fonts | Not supported | JetBrains Mono/Nerd Font variants only for text (Bold/Italic siblings); no HarfBuzz shaping or fallback families. System emoji font is the only fallback. Missing glyphs show U+FFFD or a frame glyph. |
 
 ## Compatibility validation
 
@@ -85,13 +87,14 @@ environment), Linux runtime, Windows runtime.
   user permission prompt; scripts running in the terminal can read the system
   clipboard when they request it. This is a policy limitation to address before
   treating the app as hardened against hostile local programs.
-- OSC 8 hyperlinks are parsed but not clickable, underlined, or hovered; no
-  link preview or open action.
+- Complex emoji sequences (ZWJ families, flags, skin-tone modifiers, keycaps)
+  are not shaped; only simple color emoji supported by a single FreeType glyph
+  render correctly.
 - Kitty graphics placements are not rendered; image protocols are not
   advertised.
-- No ligatures, full complex-script shaping, color emoji, or non-JetBrains
-  fonts; missing glyphs become U+FFFD or a frame glyph. Blank/space codepoints
-  render as empty glyphs, not replacement characters.
+- No ligatures, full complex-script shaping, or non-JetBrains text fonts;
+  missing glyphs become U+FFFD or a frame glyph. Blank/space codepoints render
+  as empty glyphs, not replacement characters.
 - Cursor blinking is not animated; cursor is drawn solid to keep idle CPU at
   zero. Blink mode state is still tracked by the terminal.
 - Single window, single terminal; no tabs, splits, fullscreen shortcut, search,

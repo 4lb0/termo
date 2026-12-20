@@ -1,5 +1,6 @@
 #include "term.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -532,4 +533,112 @@ bool term_title(const Term *t, char *buf, size_t cap) {
   if (n) memcpy(buf, title.ptr, n);
   buf[n] = '\0';
   return true;
+}
+
+static char *hyperlink_uri_at(Term *t, int col, int row) {
+  GhosttyPoint pt = {.tag = GHOSTTY_POINT_TAG_VIEWPORT,
+                     .value = {.coordinate = {.x = (uint16_t)col,
+                                              .y = (uint32_t)row}}};
+  GhosttyGridRef ref;
+  if (ghostty_terminal_grid_ref(t->terminal, pt, &ref) != GHOSTTY_SUCCESS)
+    return NULL;
+  size_t len = 0;
+  GhosttyResult r = ghostty_grid_ref_hyperlink_uri(&ref, NULL, 0, &len);
+  if (r != GHOSTTY_OUT_OF_SPACE || len == 0) return NULL;
+  char *uri = malloc(len + 1);
+  if (!uri) return NULL;
+  size_t written = 0;
+  r = ghostty_grid_ref_hyperlink_uri(&ref, (uint8_t *)uri, len, &written);
+  if (r != GHOSTTY_SUCCESS || written == 0) {
+    free(uri);
+    return NULL;
+  }
+  uri[written] = '\0';
+  return uri;
+}
+
+static bool is_url_trailing(char c) {
+  return c == '.' || c == ',' || c == ';' || c == ':' || c == '!' ||
+         c == '?' || c == ')' || c == ']' || c == '}' || c == '\'' ||
+         c == '"' || c == '>';
+}
+
+char *term_link_at(Term *t, int col, int row) {
+  if (!t || t->cols == 0 || t->rows == 0) return NULL;
+  if (col < 0) col = 0;
+  if (row < 0) row = 0;
+  if (col >= t->cols) col = t->cols - 1;
+  if (row >= t->rows) row = t->rows - 1;
+
+  char *uri = hyperlink_uri_at(t, col, row);
+  if (uri) return uri;
+
+  size_t cols = t->cols;
+  if (cols == 0 || cols > 4096) cols = cols > 4096 ? 4096 : cols;
+  char *text = malloc(cols + 1);
+  if (!text) return NULL;
+  for (size_t x = 0; x < cols; x++) {
+    GhosttyPoint pt = {.tag = GHOSTTY_POINT_TAG_VIEWPORT,
+                       .value = {.coordinate = {.x = (uint16_t)x,
+                                                .y = (uint32_t)row}}};
+    GhosttyGridRef ref;
+    char ch = ' ';
+    if (ghostty_terminal_grid_ref(t->terminal, pt, &ref) == GHOSTTY_SUCCESS) {
+      uint32_t cps[8];
+      size_t n = 0;
+      if (ghostty_grid_ref_graphemes(&ref, cps, 8, &n) == GHOSTTY_SUCCESS &&
+          n > 0 && cps[0] >= 0x21 && cps[0] < 0x7f) {
+        ch = (char)cps[0];
+      }
+    }
+    text[x] = ch;
+  }
+  text[cols] = '\0';
+
+  for (size_t i = 0; i < cols;) {
+    size_t prefix = 0;
+    bool www = false;
+    if (cols - i >= 8 && strncmp(text + i, "https://", 8) == 0)
+      prefix = 8;
+    else if (cols - i >= 7 && strncmp(text + i, "http://", 7) == 0)
+      prefix = 7;
+    else if (cols - i >= 4 && strncmp(text + i, "www.", 4) == 0) {
+      prefix = 4;
+      www = true;
+    }
+    if (prefix == 0 ||
+        (i > 0 && (isalnum((unsigned char)text[i - 1]) ||
+                   text[i - 1] == '_'))) {
+      i++;
+      continue;
+    }
+    size_t end = i + prefix;
+    while (end < cols && text[end] > 0x20 && text[end] < 0x7f) end++;
+    while (end > i + prefix && is_url_trailing(text[end - 1])) end--;
+    if (end > i + prefix && (size_t)col >= i && (size_t)col < end) {
+      size_t host_len = end - (i + prefix);
+      if (host_len == 0) {
+        free(text);
+        return NULL;
+      }
+      size_t out_len = (end - i) + (www ? 8 : 0);
+      char *url = malloc(out_len + 1);
+      if (!url) {
+        free(text);
+        return NULL;
+      }
+      size_t off = 0;
+      if (www) {
+        memcpy(url, "https://", 8);
+        off = 8;
+      }
+      memcpy(url + off, text + i, end - i);
+      url[out_len] = '\0';
+      free(text);
+      return url;
+    }
+    i = end > i ? end : i + 1;
+  }
+  free(text);
+  return NULL;
 }

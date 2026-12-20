@@ -50,8 +50,20 @@ typedef struct {
   int sel_last_col;
   int sel_last_row;
   SDL_Cursor *text_cursor;
+  SDL_Cursor *pointer_cursor;
+  int hover_col;
+  int hover_row;
+  bool hover_link;
+  bool mouse_link_click;
   bool running;
 } App;
+
+static bool is_clickable_url(const char *url) {
+  if (!url) return false;
+  return strncmp(url, "https://", 8) == 0 ||
+         strncmp(url, "http://", 7) == 0 ||
+         strncmp(url, "mailto:", 7) == 0;
+}
 
 static void app_wake(App *app) {
   SDL_Event ev;
@@ -508,6 +520,43 @@ static bool cell_from_pixel(App *app, float px, float py, int *col, int *row) {
   return true;
 }
 
+static void app_update_hover(App *app, float px, float py) {
+  if (px < 0 || py < 0 || px >= app->cols * app->cell_w ||
+      py >= app->rows * app->cell_h) {
+    app->hover_col = -1;
+    app->hover_row = -1;
+    if (app->hover_link) {
+      app->hover_link = false;
+      if (app->text_cursor) SDL_SetCursor(app->text_cursor);
+    }
+    return;
+  }
+  int col = 0, row = 0;
+  if (!cell_from_pixel(app, px, py, &col, &row)) return;
+  if (col == app->hover_col && row == app->hover_row) return;
+  app->hover_col = col;
+  app->hover_row = row;
+  char *link = term_link_at(app->term, col, row);
+  bool has = link && is_clickable_url(link);
+  free(link);
+  if (has != app->hover_link) {
+    app->hover_link = has;
+    if (has && app->pointer_cursor)
+      SDL_SetCursor(app->pointer_cursor);
+    else if (app->text_cursor)
+      SDL_SetCursor(app->text_cursor);
+  }
+}
+
+static void app_clear_hover(App *app) {
+  app->hover_col = -1;
+  app->hover_row = -1;
+  if (app->hover_link) {
+    app->hover_link = false;
+    if (app->text_cursor) SDL_SetCursor(app->text_cursor);
+  }
+}
+
 static bool app_mouse_tracking(App *app) {
   bool active = false;
   if (ghostty_terminal_get(term_handle(app->term),
@@ -539,12 +588,33 @@ static GhosttyMouseButton mouse_button_from_sdl(Uint8 button) {
 static void app_handle_mouse_button(App *app, const SDL_MouseButtonEvent *ev) {
   float px, py;
   window_to_render(app, ev->x, ev->y, &px, &py);
+  SDL_Keymod mod = SDL_GetModState();
   bool tracking = app_mouse_tracking(app);
-  bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+  bool shift = (mod & SDL_KMOD_SHIFT) != 0;
   bool local = !tracking || shift;
 
   if (ev->button == SDL_BUTTON_LEFT) {
     int col = 0, row = 0;
+    if (ev->down) {
+#ifdef __APPLE__
+      bool link_mod = (mod & SDL_KMOD_GUI) != 0;
+#else
+      bool link_mod = (mod & SDL_KMOD_CTRL) != 0;
+#endif
+      if (link_mod && cell_from_pixel(app, px, py, &col, &row)) {
+        char *link = term_link_at(app->term, col, row);
+        if (link && is_clickable_url(link)) {
+          SDL_OpenURL(link);
+          free(link);
+          app->mouse_link_click = true;
+          return;
+        }
+        free(link);
+      }
+    } else if (app->mouse_link_click) {
+      app->mouse_link_click = false;
+      return;
+    }
     if (local && cell_from_pixel(app, px, py, &col, &row)) {
       if (ev->down) {
         app->selecting = true;
@@ -567,6 +637,8 @@ static void app_handle_mouse_button(App *app, const SDL_MouseButtonEvent *ev) {
         }
         app->selecting = false;
         SDL_CaptureMouse(false);
+        /* Clipboard on select: copy as soon as the selection is released. */
+        app_copy_selection(app);
       }
       return;
     }
@@ -591,6 +663,8 @@ static void app_handle_mouse_button(App *app, const SDL_MouseButtonEvent *ev) {
 static void app_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *ev) {
   float px, py;
   window_to_render(app, ev->x, ev->y, &px, &py);
+
+  if (!app->selecting) app_update_hover(app, px, py);
 
   if (app->selecting && (ev->state & SDL_BUTTON_LMASK)) {
     int col = 0, row = 0;
@@ -736,7 +810,11 @@ static void app_handle_event(App *app, const SDL_Event *ev) {
         app->selecting = false;
         SDL_CaptureMouse(false);
       }
+      app_clear_hover(app);
       term_focus_event(app->term, false);
+      break;
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+      app_clear_hover(app);
       break;
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -815,12 +893,36 @@ static void free_argv(char **argv) {
   free(argv);
 }
 
+#ifndef _WIN32
+static char **build_tmux_argv(const char *shell) {
+  static const char *script =
+      "PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"; export PATH; "
+      "if command -v tmux >/dev/null 2>&1; then "
+      "if tmux attach 2>/dev/null; then exit 0; fi; "
+      "exec tmux new-session; "
+      "fi; "
+      "exec \"${SHELL:-/bin/sh}\" -l";
+  char **argv = calloc(4, sizeof(char *));
+  if (!argv) return NULL;
+  argv[0] = strdup(shell && shell[0] ? shell : "/bin/sh");
+  argv[1] = strdup("-lc");
+  argv[2] = strdup(script);
+  if (!argv[0] || !argv[1] || !argv[2]) {
+    free_argv(argv);
+    return NULL;
+  }
+  return argv;
+}
+#endif
+
 int termo_app_run(const TermoConfig *config, const char *const command_argv[],
                   char *err, size_t err_cap) {
   App app;
   memset(&app, 0, sizeof(app));
   app.config = *config;
   app.pixel_scale = 1.0f;
+  app.hover_col = -1;
+  app.hover_row = -1;
 
   int status = 1;
   bool sdl_inited = false;
@@ -850,6 +952,7 @@ int termo_app_run(const TermoConfig *config, const char *const command_argv[],
   SDL_SetWindowMinimumSize(app.window, 200, 100);
   SDL_StartTextInput(app.window);
   app.text_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+  app.pointer_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
   if (app.text_cursor) SDL_SetCursor(app.text_cursor);
 
   int ww = 0, wh = 0, pw = 0, ph = 0;
@@ -909,6 +1012,7 @@ int termo_app_run(const TermoConfig *config, const char *const command_argv[],
     const char *shell =
         app.config.shell[0] ? app.config.shell : getenv("COMSPEC");
     if (!shell || !shell[0]) shell = "cmd.exe";
+    owned_argv = build_shell_argv(&app.config, shell);
 #else
     const char *shell = app.config.shell[0] ? app.config.shell : getenv("SHELL");
     if (!shell || !shell[0]) {
@@ -916,7 +1020,7 @@ int termo_app_run(const TermoConfig *config, const char *const command_argv[],
       shell = (user && user->pw_shell && user->pw_shell[0]) ? user->pw_shell
                                                             : "/bin/sh";
     }
-    /* When launched from Finder the cwd is "/"; start the shell in $HOME. */
+    /* When launched from Finder the cwd is "/"; start in $HOME. */
     char cwd[2];
     if (getcwd(cwd, sizeof(cwd)) && cwd[0] == '/' && cwd[1] == '\0') {
       const char *home = getenv("HOME");
@@ -926,8 +1030,17 @@ int termo_app_run(const TermoConfig *config, const char *const command_argv[],
       }
       if (home && home[0]) (void)chdir(home);
     }
+    bool use_tmux = app.config.startup == TERMO_STARTUP_TMUX ||
+                    (app.config.startup == TERMO_STARTUP_AUTO &&
+#ifdef __APPLE__
+                     true
+#else
+                     false
 #endif
-    owned_argv = build_shell_argv(&app.config, shell);
+                    );
+    owned_argv = use_tmux ? build_tmux_argv(shell)
+                          : build_shell_argv(&app.config, shell);
+#endif
     if (!owned_argv) {
       snprintf(err, err_cap, "out of memory");
       goto cleanup;
@@ -1005,6 +1118,7 @@ cleanup:
     app.head = next;
   }
   if (app.text_cursor) SDL_DestroyCursor(app.text_cursor);
+  if (app.pointer_cursor) SDL_DestroyCursor(app.pointer_cursor);
   if (app.window) SDL_StopTextInput(app.window);
   renderer_free(app.renderer);
   term_free(app.term);

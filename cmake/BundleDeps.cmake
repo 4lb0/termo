@@ -1,85 +1,110 @@
-# Copy runtime dylibs into a macOS app bundle and fix load commands/rpaths so
-# the bundle is relocatable (can be moved to /Applications or another Mac).
+# Bundle runtime dylibs and their non-system dependencies into a macOS app
+# bundle, rewrite load commands to @rpath, add the Frameworks rpath, and
+# ad-hoc sign the result so the .app can be moved anywhere.
 # Arguments: -DAPP=<bundle dir> -DEXE=<bundle executable>
 #            -DGHOSTTY_LIB=<libghostty-vt dylib> -DSDL_LIB=<libSDL3 dylib>
+#            -DFREETYPE_LIB=<libfreetype dylib>
 
-if(NOT APP OR NOT EXE OR NOT GHOSTTY_LIB OR NOT SDL_LIB)
+if(NOT APP OR NOT EXE OR NOT GHOSTTY_LIB OR NOT SDL_LIB OR NOT FREETYPE_LIB)
   message(FATAL_ERROR "BundleDeps.cmake: missing arguments")
 endif()
 
 set(INSTALL_NAME_TOOL "/usr/bin/install_name_tool")
 set(OTOOL "/usr/bin/otool")
 set(CODESIGN "/usr/bin/codesign")
-
-file(REAL_PATH "${GHOSTTY_LIB}" GHOSTTY_REAL)
-file(REAL_PATH "${SDL_LIB}" SDL_REAL)
 set(FRAMEWORKS "${APP}/Contents/Frameworks")
 file(MAKE_DIRECTORY "${FRAMEWORKS}")
+set_property(GLOBAL PROPERTY TERMO_BUNDLED_LIBS "")
 
-execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                        "${GHOSTTY_REAL}" "${FRAMEWORKS}/libghostty-vt.1.dylib"
-                RESULT_VARIABLE r)
-if(NOT r EQUAL 0)
-  message(FATAL_ERROR "failed to copy libghostty-vt")
-endif()
-execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                        "${SDL_REAL}" "${FRAMEWORKS}/libSDL3.0.dylib"
-                RESULT_VARIABLE r)
-if(NOT r EQUAL 0)
-  message(FATAL_ERROR "failed to copy libSDL3")
-endif()
-
-execute_process(COMMAND "${INSTALL_NAME_TOOL}" -id "@rpath/libghostty-vt.1.dylib"
-                        "${FRAMEWORKS}/libghostty-vt.1.dylib"
-                RESULT_VARIABLE r)
-if(NOT r EQUAL 0)
-  message(FATAL_ERROR "failed to set libghostty-vt install name")
-endif()
-execute_process(COMMAND "${INSTALL_NAME_TOOL}" -id "@rpath/libSDL3.0.dylib"
-                        "${FRAMEWORKS}/libSDL3.0.dylib"
-                RESULT_VARIABLE r)
-if(NOT r EQUAL 0)
-  message(FATAL_ERROR "failed to set libSDL3 install name")
-endif()
-
-# Point the executable at the bundled dylibs.
-execute_process(COMMAND "${INSTALL_NAME_TOOL}" -change
-                        "/opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib"
-                        "@rpath/libSDL3.0.dylib" "${EXE}" RESULT_VARIABLE r)
-if(NOT r EQUAL 0)
-  message(FATAL_ERROR "failed to rewrite libSDL3 load command")
-endif()
-execute_process(COMMAND "${INSTALL_NAME_TOOL}" -change
-                        "/opt/homebrew/lib/libSDL3.0.dylib"
-                        "@rpath/libSDL3.0.dylib" "${EXE}" RESULT_VARIABLE r)
-# The second path may not be present; ignore a failure there.
-execute_process(COMMAND "${INSTALL_NAME_TOOL}" -change
-                        "${GHOSTTY_REAL}" "@rpath/libghostty-vt.1.dylib"
-                        "${EXE}" RESULT_VARIABLE r)
-# Also ignore failures for already-@rpath loads.
-
-execute_process(COMMAND "${OTOOL}" -l "${EXE}"
-                OUTPUT_VARIABLE OTOOL_OUT)
-if(NOT OTOOL_OUT MATCHES "@executable_path/../Frameworks")
-  execute_process(COMMAND "${INSTALL_NAME_TOOL}" -add_rpath
-                          "@executable_path/../Frameworks" "${EXE}"
-                  RESULT_VARIABLE r)
+function(run_or_fail)
+  execute_process(COMMAND ${ARGN} RESULT_VARIABLE r)
   if(NOT r EQUAL 0)
-    message(FATAL_ERROR "failed to add bundle rpath")
+    message(FATAL_ERROR "command failed (${r}): ${ARGN}")
   endif()
-endif()
+endfunction()
 
-# Deep signing must sign nested dylibs first, then the bundle.
-foreach(lib "${FRAMEWORKS}/libghostty-vt.1.dylib"
-            "${FRAMEWORKS}/libSDL3.0.dylib")
-  execute_process(COMMAND "${CODESIGN}" --force --sign - "${lib}"
-                  RESULT_VARIABLE r)
+function(bundle_lib src dst_name)
+  file(REAL_PATH "${src}" real_src)
+  set(dest "${FRAMEWORKS}/${dst_name}")
+  get_property(copied GLOBAL PROPERTY TERMO_BUNDLED_LIBS)
+  if(dst_name IN_LIST copied)
+    return()
+  endif()
+  set_property(GLOBAL APPEND PROPERTY TERMO_BUNDLED_LIBS "${dst_name}")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                          "${real_src}" "${dest}" RESULT_VARIABLE r)
   if(NOT r EQUAL 0)
-    message(FATAL_ERROR "failed to codesign ${lib}")
+    message(FATAL_ERROR "failed to copy ${src}")
+  endif()
+  run_or_fail("${INSTALL_NAME_TOOL}" -id "@rpath/${dst_name}" "${dest}")
+
+  execute_process(COMMAND "${OTOOL}" -L "${dest}"
+                  OUTPUT_VARIABLE deps_out)
+  string(REPLACE "\n" ";" dep_lines "${deps_out}")
+  foreach(line IN LISTS dep_lines)
+    if(line MATCHES "^[ \t]+([^ ]+) \\(compatibility")
+      set(dep "${CMAKE_MATCH_1}")
+      if(dep MATCHES "^/usr/lib/" OR dep MATCHES "^/System/Library/")
+        continue()
+      endif()
+      get_filename_component(dep_base "${dep}" NAME)
+      if(dep MATCHES "libghostty-vt")
+        set(dep_name "libghostty-vt.1.dylib")
+      else()
+        set(dep_name "${dep_base}")
+      endif()
+      set(dep_file "${dep}")
+      if(dep MATCHES "^@rpath/(.+)$")
+        set(rpath_name "${CMAKE_MATCH_1}")
+        get_filename_component(src_dir "${real_src}" DIRECTORY)
+        if(EXISTS "${src_dir}/${rpath_name}")
+          set(dep_file "${src_dir}/${rpath_name}")
+        elseif(EXISTS "/opt/homebrew/lib/${rpath_name}")
+          set(dep_file "/opt/homebrew/lib/${rpath_name}")
+        elseif(EXISTS "$ENV{HOME}/.local/lib/${rpath_name}")
+          set(dep_file "$ENV{HOME}/.local/lib/${rpath_name}")
+        endif()
+      endif()
+      if(EXISTS "${dep_file}")
+        bundle_lib("${dep_file}" "${dep_name}")
+      endif()
+      run_or_fail("${INSTALL_NAME_TOOL}" -change "${dep}"
+                  "@rpath/${dep_name}" "${dest}")
+    endif()
+  endforeach()
+endfunction()
+
+bundle_lib("${GHOSTTY_LIB}" "libghostty-vt.1.dylib")
+bundle_lib("${SDL_LIB}" "libSDL3.0.dylib")
+bundle_lib("${FREETYPE_LIB}" "libfreetype.6.dylib")
+
+# Rewrite the bundle executable's direct load commands.
+execute_process(COMMAND "${OTOOL}" -L "${EXE}" OUTPUT_VARIABLE exe_deps)
+string(REPLACE "\n" ";" exe_lines "${exe_deps}")
+foreach(line IN LISTS exe_lines)
+  if(line MATCHES "^[ \t]+([^ ]+) \\(compatibility")
+    set(dep "${CMAKE_MATCH_1}")
+    if(dep MATCHES "^/usr/lib/" OR dep MATCHES "^/System/Library/")
+      continue()
+    endif()
+    if(dep MATCHES "libghostty-vt")
+      set(dep_name "libghostty-vt.1.dylib")
+    else()
+      get_filename_component(dep_name "${dep}" NAME)
+    endif()
+    run_or_fail("${INSTALL_NAME_TOOL}" -change "${dep}"
+                "@rpath/${dep_name}" "${EXE}")
   endif()
 endforeach()
-execute_process(COMMAND "${CODESIGN}" --force --sign - "${APP}"
-                RESULT_VARIABLE r)
-if(NOT r EQUAL 0)
-  message(FATAL_ERROR "failed to codesign ${APP}")
+
+execute_process(COMMAND "${OTOOL}" -l "${EXE}" OUTPUT_VARIABLE OTOOL_OUT)
+if(NOT OTOOL_OUT MATCHES "@executable_path/../Frameworks")
+  run_or_fail("${INSTALL_NAME_TOOL}" -add_rpath
+              "@executable_path/../Frameworks" "${EXE}")
 endif()
+
+file(GLOB bundled "${FRAMEWORKS}/*.dylib")
+foreach(lib IN LISTS bundled)
+  run_or_fail("${CODESIGN}" --force --sign - "${lib}")
+endforeach()
+run_or_fail("${CODESIGN}" --force --sign - "${APP}")

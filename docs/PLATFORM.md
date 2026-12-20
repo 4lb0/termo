@@ -38,10 +38,11 @@ Validated:
 Packaging notes: CMake builds a standalone `termo.app` bundle
 (`Contents/Info.plist`, `Contents/MacOS/termo`,
 `Contents/Resources/AppIcon.icns` generated from `assets/logo.svg`, and
-`Contents/Frameworks/libSDL3.0.dylib` + `libghostty-vt.1.dylib`). Load commands
-point to `@rpath` with `@executable_path/../Frameworks`, and the bundle is
-ad-hoc signed, so it can be moved to `/Applications` or copied to another Mac
-(arm64) without requiring Homebrew/libghostty-vt installs on the target.
+`Contents/Frameworks/` with SDL3, libghostty-vt, FreeType, and FreeType's
+non-system dependencies like libpng/brotli). Load commands point to `@rpath`
+with `@executable_path/../Frameworks`, and the bundle is ad-hoc signed, so it
+can be moved to `/Applications` or copied to another Mac (arm64) without
+requiring Homebrew/libghostty-vt installs on the target.
 `cmake --install build-release --prefix /Applications` (or dragging the bundle)
 installs it. Notarization/Developer ID signing and universal (x86_64) builds
 are not implemented. When started with a minimal Finder environment, the POSIX

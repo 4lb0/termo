@@ -502,6 +502,23 @@ int main(void) {
   CHECK(!term_selection_text(t, &sel_text, &sel_len));
   term_render_clean(t);
 
+  /* Clickable links: OSC 8 hyperlinks and plain URLs with trailing punctuation
+   * trimmed. */
+  write_cstr(t, "\x1b[2J\x1b[H"
+                "\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\"
+                "\r\nsee https://example.org/a. now");
+  char *link = term_link_at(t, 0, 0);
+  CHECK(link && strcmp(link, "https://example.com") == 0);
+  free(link);
+  link = term_link_at(t, 3, 0);
+  CHECK(link && strcmp(link, "https://example.com") == 0);
+  free(link);
+  link = term_link_at(t, 4, 0);
+  CHECK(link == NULL);
+  link = term_link_at(t, 6, 1);
+  CHECK(link && strcmp(link, "https://example.org/a") == 0);
+  free(link);
+
   term_free(t);
 
   /* Large output burst with a bounded scrollback. */
