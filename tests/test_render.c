@@ -172,6 +172,21 @@ int main(void) {
   SDL_DestroySurface(shot);
   CHECK(colorful > 30);
 
+  /* Horizontal cursor-only movement must repaint the cursor even when the
+   * render state reports no dirty rows. */
+  const char *cursor_text = "\x1b[?25h\x1b[2J\x1b[H" "ab";
+  term_write(term, (const uint8_t *)cursor_text, strlen(cursor_text));
+  dirty = term_update_render(term);
+  CHECK(renderer_draw(r, term_render_state(term), dirty, (uint16_t)cols,
+                      (uint16_t)rows));
+  term_render_clean(term);
+  term_write(term, (const uint8_t *)"\x1b[1D", 4);
+  dirty = term_update_render(term);
+  CHECK(dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+  CHECK(renderer_draw(r, term_render_state(term), dirty, (uint16_t)cols,
+                      (uint16_t)rows));
+  term_render_clean(term);
+
   renderer_free(r);
   term_free(term);
   SDL_DestroyRenderer(sdl);

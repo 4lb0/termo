@@ -47,6 +47,7 @@ struct Renderer {
   GlyphEntry cache[GLYPH_CACHE_SIZE];
   ColorGlyphEntry color_cache[COLOR_GLYPH_CACHE_SIZE];
   bool force_full;
+  int prev_cursor_x;
   int prev_cursor_y;
   bool prev_cursor_visible;
   TermoTheme theme;
@@ -221,6 +222,7 @@ bool renderer_init(Renderer **out, SDL_Window *window, SDL_Renderer *sdl,
   }
   r->window = window;
   r->sdl = sdl;
+  r->prev_cursor_x = -1;
   r->prev_cursor_y = -1;
   r->force_full = true;
   set_sel_color(r, config->theme);
@@ -395,6 +397,7 @@ bool renderer_reload_font(Renderer *r, const TermoConfig *config,
   clear_color_glyph_cache(r);
   set_sel_color(r, config->theme);
   r->force_full = true;
+  r->prev_cursor_x = -1;
   r->prev_cursor_y = -1;
   return true;
 }
@@ -587,6 +590,7 @@ static bool recreate_screen(Renderer *r, int w, int h) {
   r->screen_w = w;
   r->screen_h = h;
   r->force_full = true;
+  r->prev_cursor_x = -1;
   r->prev_cursor_y = -1;
   return true;
 }
@@ -624,13 +628,15 @@ bool renderer_draw(Renderer *r, GhosttyRenderState state,
   if (rs_rows > 0 && rs_rows != rows) rows = rs_rows;
 
   bool full = r->force_full || dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL;
+  int cur_x = cursor.viewport_has_value ? (int)cursor.viewport_x : -1;
   int cur_y = cursor.viewport_has_value ? (int)cursor.viewport_y : -1;
   bool cur_vis = cursor.visible && cursor.viewport_has_value;
   int prev_y = r->prev_cursor_y;
 
   if (!full && dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
     bool cursor_changed = (cur_vis != r->prev_cursor_visible) ||
-                          (cur_vis && cur_y != prev_y);
+                          (cur_vis && (cur_x != r->prev_cursor_x ||
+                                       cur_y != prev_y));
     if (!cursor_changed) return false;
   }
 
@@ -767,6 +773,7 @@ bool renderer_draw(Renderer *r, GhosttyRenderState state,
   SDL_RenderTexture(r->sdl, r->screen, NULL, NULL);
   SDL_RenderPresent(r->sdl);
 
+  r->prev_cursor_x = cur_x;
   r->prev_cursor_y = cur_y;
   r->prev_cursor_visible = cur_vis;
   r->force_full = false;
