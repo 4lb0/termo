@@ -4,9 +4,9 @@
 
 | Component | macOS arm64 | Linux | Windows |
 | --- | --- | --- | --- |
-| Build system (CMake) | Validated (CMake 4.5.1, AppleClang 17, Ninja) | Not compiled in current environment | Not compiled in current environment |
+| Build system (CMake) | Validated (CMake 4.5.2, AppleClang 17, Ninja) | Not compiled in current environment | Not compiled in current environment |
 | POSIX/ConPTY layer | `platform_posix.c` validated | Same POSIX source; unverified | `platform_win32.c` implemented; unverified |
-| SDL3 window/renderer | Validated (3.4.20; dummy and real Cocoa display) | Expected via SDL3; unverified | Expected via SDL3; unverified |
+| SDL3 window/renderer | Validated (3.4.22; dummy and real Cocoa display) | Expected via SDL3; unverified | Expected via SDL3; unverified |
 | PTY/process lifecycle | Validated by tests + tmux/nvim | Unverified | ConPTY code unverified |
 | Font discovery | Validated (JetBrainsMono Nerd Font Mono) | Expected (JetBrains paths in `/usr/share/fonts`); unverified | Expected (JetBrains in `C:\Windows\Fonts`); unverified |
 | Input/clipboard/mouse | Encoders/clipboard tested; real GUI smoke validated | Unverified | Unverified |
@@ -18,9 +18,9 @@
 Environment used for validation:
 
 - macOS arm64 (Darwin 24.6.0), AppleClang 17.0.0
-- SDL3 3.4.20 (Homebrew)
+- SDL3 3.4.22 (Homebrew)
 - libghostty-vt 1.1.0, built from source with Zig 0.17.1 into `~/.local`
-- CMake 4.5.1, Ninja 1.13.2
+- CMake 4.5.2, Ninja 1.13.2
 - tmux 3.8, Neovim 0.12.6
 
 Validated:

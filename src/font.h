@@ -35,6 +35,8 @@ typedef struct {
   void *info_storage; /* aligned stbtt_fontinfo array, kept opaque here */
   void *emoji_state;  /* lazily initialized FreeType emoji face */
   bool available[TERMO_FONT_STYLE_COUNT];
+  bool style_loaded[TERMO_FONT_STYLE_COUNT];
+  char style_paths[TERMO_FONT_STYLE_COUNT][1024];
   float pixel_size;
   float scale;
   int ascent;
@@ -52,12 +54,13 @@ bool termo_font_load(TermoFont *font, const TermoConfig *config,
                      float pixel_scale, char *err, size_t err_cap);
 void termo_font_free(TermoFont *font);
 
-bool termo_font_has_glyph(const TermoFont *font, TermoFontStyle style,
+bool termo_font_has_glyph(TermoFont *font, TermoFontStyle style,
                           uint32_t codepoint);
 
 /* Rasterize one codepoint into an 8-bit coverage bitmap (caller frees with
- * termo_glyph_bitmap_free). Returns false for missing glyphs/errors. */
-bool termo_font_rasterize(const TermoFont *font, TermoFontStyle style,
+ * termo_glyph_bitmap_free). Returns false for missing glyphs/errors. Bold and
+ * italic sibling faces are loaded lazily on first use. */
+bool termo_font_rasterize(TermoFont *font, TermoFontStyle style,
                           uint32_t codepoint, TermoGlyphBitmap *out);
 void termo_glyph_bitmap_free(TermoGlyphBitmap *bitmap);
 

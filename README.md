@@ -44,7 +44,7 @@ be compiled or executed in the current environment. See
 | --- | --- | --- |
 | C compiler | C11 | C11 compiler (`clang` or `gcc`, MSVC on Windows) |
 | CMake | 3.21+ | Build system and CTest |
-| SDL3 | 3.2+ (validated 3.4.20) | Window, input, clipboard, SDL renderer |
+| SDL3 | 3.2+ (validated 3.4.22) | Window, input, clipboard, SDL renderer |
 | libghostty-vt | 1.1.0 | VT parser, terminal state, render state, key/mouse encoders, selection, formatter |
 | stb_truetype | v1.28 (vendored) | Font loading and monochrome glyph rasterization |
 | FreeType | 2.15 (validated 2.15.0) | Lazily loaded system color-emoji rasterization |
@@ -176,8 +176,8 @@ macOS/Linux/Windows font directories for the configured JetBrains family
 variants; it never falls back to Menlo, DejaVu, Liberation, Consolas, or other
 families. If no JetBrains Mono font is installed, startup fails with a clear
 error. `font_path` must point to a JetBrains Mono font file (verified from the
-font name table). Bold, italic, and bold-italic sibling files are loaded when
-found; otherwise the regular face is reused.
+font name table). Bold, italic, and bold-italic sibling files are loaded
+lazily on first use when found; otherwise the regular face is reused.
 
 Spaces and other blank Unicode codepoints are rendered as empty glyphs and
 never as replacement characters. Simple color emoji are rasterized lazily from
@@ -250,6 +250,10 @@ Text remains JetBrains Mono. Complex emoji sequences are not shaped yet.
 - `cli`: exercises `--help`, `--version`, invalid/missing CLI options,
   config-file failures, CLI overrides, missing/empty config files, and startup
   failure cleanup through the real executable under the dummy video driver.
+
+The optional `termo_bench` target (`-DTERMO_BUILD_BENCHMARKS=ON`) runs the
+in-process rendering and VT-parse microbenchmarks used in
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Known limitations
 

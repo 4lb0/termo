@@ -47,7 +47,10 @@ main thread. A PTY reader thread blocks in `termo_pty_read()` and pushes one
 chunk of at most 16 KiB plus an SDL user event into the main thread. The main
 thread drains all queued chunks, feeds them to `ghostty_terminal_vt_write()`,
 and renders once per event batch. This coalesces output bursts into fewer
-frames and avoids per-chunk redraws.
+frames and avoids per-chunk redraws. Events queued while the window, terminal
+and PTY were being created are folded into the first event-loop iteration
+before the initial present (while still draining any output/EOF that already
+arrived), avoiding a redundant blank second frame on fast commands.
 
 The POSIX reader blocks in `poll()` on both the PTY master and a self-pipe;
 `termo_pty_wake()` writes to the self-pipe to cancel the reader during
@@ -119,14 +122,15 @@ colors, cursor state, row selection ranges, cells, styles, and graphemes from
   `SDL_TEXTUREACCESS_TARGET` texture sized to the window. A frame copies that
   texture to the window backbuffer and presents once. On partial updates only
   dirty rows (and the old/new cursor rows) are redrawn; on full invalidation
-  (resize, theme/font change, selection change, full dirty state) the whole
-  texture is cleared and redrawn.
+  (resize, theme/font change, full dirty state) the texture is cleared and
+  redrawn, skipping redundant per-row background fills. The window copy is
+  opaque, so the window backbuffer is not cleared separately before it.
 - **Color emoji:** a separate lazily allocated premultiplied RGBA atlas/cache
   stores simple color emoji rasterized by FreeType from the system emoji font
   at the cell height. The renderer checks the cell's wide property and draws
   emoji across 1–2 cells, centered vertically.
 - **Glyph atlas/cache:** an `RGBA32` 1024×1024 alpha-coverage atlas texture is
-  allocated lazily once. A fixed open-addressing hash cache (4096 entries)
+  allocated lazily on the first non-blank glyph. A fixed open-addressing hash cache (4096 entries)
   keys glyphs by `(codepoint, font style)`. New glyphs are rasterized with
   `stb_truetype` into a reusable scratch buffer and uploaded as a sub-rectangle.
   If the atlas fills, the cache and shelf allocator reset rather than growing
@@ -157,7 +161,10 @@ variants, validates the font family name from the font name table (including
 explicit `font_path`), and fails with an error if no JetBrains font is found.
 Before handing data to `stb_truetype`, `font.c` structurally validates the SFNT
 or TTC directory and the tables it reads on initialization, so malformed or
-truncated font files are rejected instead of causing out-of-bounds reads.
+truncated font files are rejected instead of causing out-of-bounds reads. Only
+the regular face is read at startup; bold/italic/bold-italic siblings are
+loaded and validated lazily on first use, falling back to the regular face
+when missing or malformed.
 Fonts are reloaded only when the display pixel scale changes (for example,
 moving between Retina and non-Retina displays); changing scale clears the
 atlas and forces a full redraw.

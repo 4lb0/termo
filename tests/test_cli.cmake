@@ -101,5 +101,9 @@ expect_ok(comment-only-config
   --config "${empty_conf}"
   -- /bin/sh -c "exit 0")
 
+expect_ok(quick-output -- /bin/sh -c "printf 'hello\\n'; exit 0")
+expect_ok(render-hold-eof --
+  /bin/sh -c "printf '\\033[?2026hhello'; exit 0")
+
 file(REMOVE "${valid_conf}" "${bad_conf}" "${empty_conf}")
 message(STATUS "test_cli: ok")

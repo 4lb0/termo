@@ -5,9 +5,15 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#include <direct.h>
 #include <process.h>
+#define TERMO_MKDIR(d) _mkdir(d)
+#define TERMO_RMDIR(d) _rmdir(d)
 #else
+#include <sys/stat.h>
 #include <unistd.h>
+#define TERMO_MKDIR(d) mkdir(d, 0700)
+#define TERMO_RMDIR(d) rmdir(d)
 #endif
 
 #define CHECK(cond)                                                          \
@@ -17,6 +23,29 @@
       exit(1);                                                               \
     }                                                                        \
   } while (0)
+
+static bool copy_file(const char *src, const char *dst) {
+  FILE *in = fopen(src, "rb");
+  if (!in) return false;
+  FILE *out = fopen(dst, "wb");
+  if (!out) {
+    fclose(in);
+    return false;
+  }
+  unsigned char buf[16384];
+  size_t n = 0;
+  bool ok = true;
+  while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+    if (fwrite(buf, 1, n, out) != n) {
+      ok = false;
+      break;
+    }
+  }
+  if (ferror(in)) ok = false;
+  if (fclose(out) != 0) ok = false;
+  fclose(in);
+  return ok;
+}
 
 int main(void) {
   TermoConfig cfg;
@@ -32,6 +61,8 @@ int main(void) {
   CHECK(font.cell_height >= font.cell_width);
   CHECK(font.resolved_path[0] != '\0');
   CHECK(strstr(font.resolved_path, "JetBrainsMono") != NULL);
+  char test_font_path[1024];
+  snprintf(test_font_path, sizeof(test_font_path), "%s", font.resolved_path);
   CHECK(termo_font_has_glyph(&font, TERMO_FONT_REGULAR, 'A'));
   CHECK(termo_font_has_glyph(&font, TERMO_FONT_BOLD, 'M'));
   if (strstr(font.resolved_path, "NerdFont")) {
@@ -190,6 +221,52 @@ int main(void) {
       }
       remove(bad);
     }
+  }
+
+  /* Missing or corrupt bold/italic siblings fall back lazily to regular. */
+  {
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !dir[0]) dir = getenv("TEMP");
+    if (!dir || !dir[0]) dir = "/tmp";
+#ifdef _WIN32
+    int pid = _getpid();
+#else
+    int pid = (int)getpid();
+#endif
+    char famdir[1024], reg[1024], bold[1024];
+    snprintf(famdir, sizeof(famdir), "%s/termo-font-family-%d", dir, pid);
+    CHECK(TERMO_MKDIR(famdir) == 0);
+    snprintf(reg, sizeof(reg), "%s/JetBrainsMonoNL-Regular.ttf", famdir);
+    snprintf(bold, sizeof(bold), "%s/JetBrainsMonoNL-Bold.ttf", famdir);
+    CHECK(copy_file(test_font_path, reg));
+    TermoFont partial;
+    TermoConfig pcfg;
+    termo_config_defaults(&pcfg);
+    snprintf(pcfg.font_path, sizeof(pcfg.font_path), "%s", reg);
+    CHECK(termo_font_load(&partial, &pcfg, 1.0f, err, sizeof(err)));
+    for (int s = 0; s < TERMO_FONT_STYLE_COUNT; s++)
+      CHECK(partial.available[s]);
+    CHECK(termo_font_has_glyph(&partial, TERMO_FONT_BOLD, 'M'));
+    TermoGlyphBitmap glyph;
+    CHECK(termo_font_rasterize(&partial, TERMO_FONT_BOLD, 'M', &glyph));
+    termo_glyph_bitmap_free(&glyph);
+    termo_font_free(&partial);
+
+    FILE *bf = fopen(bold, "wb");
+    CHECK(bf != NULL);
+    fputs("not a font", bf);
+    fclose(bf);
+    CHECK(termo_font_load(&partial, &pcfg, 1.0f, err, sizeof(err)));
+    CHECK(termo_font_rasterize(&partial, TERMO_FONT_BOLD, 'M', &glyph));
+    CHECK(glyph.bitmap != NULL);
+    termo_glyph_bitmap_free(&glyph);
+    CHECK(termo_font_rasterize(&partial, TERMO_FONT_ITALIC, 'M', &glyph));
+    CHECK(glyph.bitmap != NULL);
+    termo_glyph_bitmap_free(&glyph);
+    termo_font_free(&partial);
+    remove(reg);
+    remove(bold);
+    CHECK(TERMO_RMDIR(famdir) == 0);
   }
 
   /* Invalid emoji inputs fail cleanly without allocating. */

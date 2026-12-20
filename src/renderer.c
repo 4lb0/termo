@@ -52,6 +52,8 @@ struct Renderer {
   bool prev_cursor_visible;
   TermoTheme theme;
   uint8_t sel_r, sel_g, sel_b;
+  SDL_Color last_draw;
+  bool has_draw_color;
 };
 
 static void set_sel_color(Renderer *r, TermoTheme theme) {
@@ -172,6 +174,17 @@ static bool glyph_get(Renderer *r, TermoFontStyle style, uint32_t cp,
       termo_glyph_bitmap_free(&bm);
       return false;
     }
+    if (!r->atlas) {
+      r->atlas = SDL_CreateTexture(r->sdl, SDL_PIXELFORMAT_RGBA32,
+                                   SDL_TEXTUREACCESS_STATIC, ATLAS_SIZE,
+                                   ATLAS_SIZE);
+      if (!r->atlas) {
+        termo_glyph_bitmap_free(&bm);
+        return false;
+      }
+      SDL_SetTextureBlendMode(r->atlas, SDL_BLENDMODE_BLEND);
+      SDL_SetTextureScaleMode(r->atlas, SDL_SCALEMODE_NEAREST);
+    }
     if (r->atlas_x + bm.width + 1 > ATLAS_SIZE) {
       r->atlas_x = 1;
       r->atlas_y += r->atlas_row_h + 1;
@@ -230,22 +243,11 @@ bool renderer_init(Renderer **out, SDL_Window *window, SDL_Renderer *sdl,
     free(r);
     return false;
   }
-  r->atlas = SDL_CreateTexture(sdl, SDL_PIXELFORMAT_RGBA32,
-                               SDL_TEXTUREACCESS_STATIC, ATLAS_SIZE, ATLAS_SIZE);
-  if (!r->atlas) {
-    snprintf(err, err_cap, "failed to create glyph atlas: %s", SDL_GetError());
-    termo_font_free(&r->font);
-    free(r);
-    return false;
-  }
-  SDL_SetTextureBlendMode(r->atlas, SDL_BLENDMODE_BLEND);
-  SDL_SetTextureScaleMode(r->atlas, SDL_SCALEMODE_NEAREST);
   if (ghostty_render_state_row_iterator_new(NULL, &r->rows) != GHOSTTY_SUCCESS ||
       ghostty_render_state_row_cells_new(NULL, &r->cells) != GHOSTTY_SUCCESS) {
     snprintf(err, err_cap, "failed to create render state iterators");
     if (r->rows) ghostty_render_state_row_iterator_free(r->rows);
     if (r->cells) ghostty_render_state_row_cells_free(r->cells);
-    SDL_DestroyTexture(r->atlas);
     termo_font_free(&r->font);
     free(r);
     return false;
@@ -425,7 +427,7 @@ static void draw_glyph(Renderer *r, const GlyphEntry *g, float x, float baseline
   if (fg.r != last_fg->r || fg.g != last_fg->g || fg.b != last_fg->b ||
       fg.a != last_fg->a) {
     SDL_SetTextureColorMod(r->atlas, fg.r, fg.g, fg.b);
-    SDL_SetTextureAlphaMod(r->atlas, fg.a);
+    if (fg.a != last_fg->a) SDL_SetTextureAlphaMod(r->atlas, fg.a);
     *last_fg = fg;
   }
   SDL_FRect src = {.x = (float)g->x,
@@ -439,12 +441,22 @@ static void draw_glyph(Renderer *r, const GlyphEntry *g, float x, float baseline
   SDL_RenderTexture(r->sdl, r->atlas, &src, &dst);
 }
 
-static void fill_rect(SDL_Renderer *sdl, float x, float y, float w, float h,
+static void set_draw_color(Renderer *r, SDL_Color color) {
+  if (r->has_draw_color && r->last_draw.r == color.r &&
+      r->last_draw.g == color.g && r->last_draw.b == color.b &&
+      r->last_draw.a == color.a)
+    return;
+  SDL_SetRenderDrawColor(r->sdl, color.r, color.g, color.b, color.a);
+  r->last_draw = color;
+  r->has_draw_color = true;
+}
+
+static void fill_rect(Renderer *r, float x, float y, float w, float h,
                       SDL_Color color) {
   if (w <= 0 || h <= 0) return;
-  SDL_SetRenderDrawColor(sdl, color.r, color.g, color.b, color.a);
+  set_draw_color(r, color);
   SDL_FRect rect = {.x = x, .y = y, .w = w, .h = h};
-  SDL_RenderFillRect(sdl, &rect);
+  SDL_RenderFillRect(r->sdl, &rect);
 }
 
 static void draw_cell(Renderer *r, GhosttyRenderStateRowCells cells,
@@ -492,7 +504,7 @@ static void draw_cell(Renderer *r, GhosttyRenderStateRowCells cells,
   }
 
   if (cursor_block || explicit_bg) {
-    fill_rect(r->sdl, x, y, (float)cell_w, (float)cell_h, rgb_to_sdl(bg));
+    fill_rect(r, x, y, (float)cell_w, (float)cell_h, rgb_to_sdl(bg));
   }
 
   if (cp_len > 0 && !(has_style && (style->flags & GHOSTTY_STYLE_FLAG_INVISIBLE))) {
@@ -538,10 +550,10 @@ static void draw_cell(Renderer *r, GhosttyRenderStateRowCells cells,
         } else if (i == 0) {
           SDL_Color box = fg_sdl;
           box.a = 160;
-          fill_rect(r->sdl, x + 1, y + 1, (float)cell_w - 2, 2, box);
-          fill_rect(r->sdl, x + 1, y + (float)cell_h - 3, (float)cell_w - 2, 2, box);
-          fill_rect(r->sdl, x + 1, y + 1, 2, (float)cell_h - 2, box);
-          fill_rect(r->sdl, x + (float)cell_w - 3, y + 1, 2,
+          fill_rect(r, x + 1, y + 1, (float)cell_w - 2, 2, box);
+          fill_rect(r, x + 1, y + (float)cell_h - 3, (float)cell_w - 2, 2, box);
+          fill_rect(r, x + 1, y + 1, 2, (float)cell_h - 2, box);
+          fill_rect(r, x + (float)cell_w - 3, y + 1, 2,
                     (float)cell_h - 2, box);
         }
       }
@@ -561,18 +573,18 @@ static void draw_cell(Renderer *r, GhosttyRenderStateRowCells cells,
       SDL_Color u = rgb_to_sdl(uc);
       float th = 2.0f;
       if (ul == GHOSTTY_SGR_UNDERLINE_DOUBLE) {
-        fill_rect(r->sdl, x, y + (float)cell_h - 4, (float)cell_w, 1, u);
-        fill_rect(r->sdl, x, y + (float)cell_h - 2, (float)cell_w, 1, u);
+        fill_rect(r, x, y + (float)cell_h - 4, (float)cell_w, 1, u);
+        fill_rect(r, x, y + (float)cell_h - 2, (float)cell_w, 1, u);
       } else {
-        fill_rect(r->sdl, x, y + (float)cell_h - 2, (float)cell_w, th, u);
+        fill_rect(r, x, y + (float)cell_h - 2, (float)cell_w, th, u);
       }
     }
     if (flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH) {
-      fill_rect(r->sdl, x, y + (float)cell_h * 0.5f, (float)cell_w, 1.5f,
+      fill_rect(r, x, y + (float)cell_h * 0.5f, (float)cell_w, 1.5f,
                 rgb_to_sdl(fg));
     }
     if (flags & GHOSTTY_STYLE_FLAG_OVERLINE) {
-      fill_rect(r->sdl, x, y, (float)cell_w, 1.5f, rgb_to_sdl(fg));
+      fill_rect(r, x, y, (float)cell_w, 1.5f, rgb_to_sdl(fg));
     }
   }
 }
@@ -649,7 +661,7 @@ bool renderer_draw(Renderer *r, GhosttyRenderState state,
   if (!SDL_SetRenderTarget(r->sdl, r->screen)) return false;
   SDL_SetRenderDrawBlendMode(r->sdl, SDL_BLENDMODE_BLEND);
   if (full) {
-    SDL_SetRenderDrawColor(r->sdl, bg_sdl.r, bg_sdl.g, bg_sdl.b, 255);
+    set_draw_color(r, bg_sdl);
     SDL_RenderClear(r->sdl);
   }
 
@@ -675,7 +687,9 @@ bool renderer_draw(Renderer *r, GhosttyRenderState state,
 
       drew_any_row = true;
       float row_y = (float)(vy * cell_h);
-      fill_rect(r->sdl, 0, row_y, (float)(cols * cell_w), (float)cell_h, bg_sdl);
+      if (!full)
+        fill_rect(r, 0, row_y, (float)(cols * cell_w), (float)cell_h,
+                  bg_sdl);
 
       GhosttyRenderStateRowSelection sel = GHOSTTY_INIT_SIZED(
           GhosttyRenderStateRowSelection);
@@ -684,7 +698,7 @@ bool renderer_draw(Renderer *r, GhosttyRenderState state,
                          &sel) == GHOSTTY_SUCCESS;
       if (has_sel && sel.end_x >= sel.start_x) {
         GhosttyColorRgb sc = selection_rgb(r);
-        fill_rect(r->sdl, (float)(sel.start_x * cell_w), row_y,
+        fill_rect(r, (float)(sel.start_x * cell_w), row_y,
                   (float)((sel.end_x - sel.start_x + 1) * cell_w),
                   (float)cell_h, rgb_to_sdl(sc));
       }
@@ -754,22 +768,20 @@ bool renderer_draw(Renderer *r, GhosttyRenderState state,
     SDL_Color cur_sdl = rgb_to_sdl(cursor_rgb);
     if (cursor.visual_style == GHOSTTY_CURSOR_STYLE_BAR) {
       float w = (float)(cell_w / 8 > 1 ? cell_w / 8 : 2);
-      fill_rect(r->sdl, cx, cy, w, (float)cell_h, cur_sdl);
+      fill_rect(r, cx, cy, w, (float)cell_h, cur_sdl);
     } else if (cursor.visual_style == GHOSTTY_CURSOR_STYLE_UNDERLINE) {
       float h = (float)(cell_h / 10 > 1 ? cell_h / 10 : 2);
-      fill_rect(r->sdl, cx, cy + (float)cell_h - h, (float)cell_w, h, cur_sdl);
+      fill_rect(r, cx, cy + (float)cell_h - h, (float)cell_w, h, cur_sdl);
     } else if (cursor.visual_style == GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW) {
       float t = 2.0f;
-      fill_rect(r->sdl, cx, cy, (float)cell_w, t, cur_sdl);
-      fill_rect(r->sdl, cx, cy + (float)cell_h - t, (float)cell_w, t, cur_sdl);
-      fill_rect(r->sdl, cx, cy, t, (float)cell_h, cur_sdl);
-      fill_rect(r->sdl, cx + (float)cell_w - t, cy, t, (float)cell_h, cur_sdl);
+      fill_rect(r, cx, cy, (float)cell_w, t, cur_sdl);
+      fill_rect(r, cx, cy + (float)cell_h - t, (float)cell_w, t, cur_sdl);
+      fill_rect(r, cx, cy, t, (float)cell_h, cur_sdl);
+      fill_rect(r, cx + (float)cell_w - t, cy, t, (float)cell_h, cur_sdl);
     }
   }
 
   SDL_SetRenderTarget(r->sdl, NULL);
-  SDL_SetRenderDrawColor(r->sdl, bg_sdl.r, bg_sdl.g, bg_sdl.b, 255);
-  SDL_RenderClear(r->sdl);
   SDL_RenderTexture(r->sdl, r->screen, NULL, NULL);
   SDL_RenderPresent(r->sdl);
 

@@ -1095,15 +1095,22 @@ int termo_app_run(const TermoConfig *config, const char *const command_argv[],
 
   app.running = true;
   app.redraw = true;
-  app_present(&app);
 
+  /* Process events queued while the window and PTY were created as part of
+   * the first iteration so startup does not schedule a redundant second
+   * frame, while still draining PTY output and EOF that already arrived. */
+  bool first_iteration = true;
   while (!app.quit) {
     SDL_Event ev;
-    if (!SDL_WaitEvent(&ev)) {
-      fprintf(stderr, "%s: SDL_WaitEvent: %s\n", TERMO_NAME, SDL_GetError());
-      goto cleanup;
+    if (first_iteration) {
+      first_iteration = false;
+    } else {
+      if (!SDL_WaitEvent(&ev)) {
+        fprintf(stderr, "%s: SDL_WaitEvent: %s\n", TERMO_NAME, SDL_GetError());
+        goto cleanup;
+      }
+      app_handle_event(&app, &ev);
     }
-    app_handle_event(&app, &ev);
     while (SDL_PollEvent(&ev)) app_handle_event(&app, &ev);
     app_drain_pty(&app);
     app_present(&app);

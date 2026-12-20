@@ -482,48 +482,33 @@ bool termo_font_load(TermoFont *font, const TermoConfig *config,
   snprintf(font->resolved_path, sizeof(font->resolved_path), "%s",
            regular_path);
 
-  for (int style = 0; style < TERMO_FONT_STYLE_COUNT; style++) {
-    char path[1024];
-    if (!derive_style_path(regular_path, (TermoFontStyle)style, path,
-                           sizeof(path))) {
-      snprintf(path, sizeof(path), "%s", regular_path);
-    }
-    unsigned char *data = NULL;
-    size_t len = 0;
-    if (style != TERMO_FONT_REGULAR) {
-      if (!read_file(path, &data, &len)) {
-        snprintf(path, sizeof(path), "%s", regular_path);
-      }
-    }
-    if (!data && !read_file(path, &data, &len)) continue;
-    font->data[style] = data;
-    font->data_len[style] = len;
-    if (init_font_face(&infos[style], data, len)) {
-      if (style == TERMO_FONT_REGULAR &&
-          !font_is_jetbrains(&infos[style].info)) {
-        snprintf(err, err_cap, "font %s is not a JetBrains Mono font", path);
-        termo_font_free(font);
-        return false;
-      }
-      font->available[style] = true;
-    } else {
-      free(data);
-      font->data[style] = NULL;
-      font->data_len[style] = 0;
-    }
-  }
-  if (!font->available[TERMO_FONT_REGULAR]) {
+  unsigned char *data = NULL;
+  size_t len = 0;
+  if (!read_file(regular_path, &data, &len) ||
+      !init_font_face(&infos[TERMO_FONT_REGULAR], data, len)) {
+    free(data);
     snprintf(err, err_cap, "failed to load JetBrains Mono font %s",
              regular_path);
     termo_font_free(font);
     return false;
   }
-  for (int style = 0; style < TERMO_FONT_STYLE_COUNT; style++) {
-    if (!font->available[style] && style != TERMO_FONT_REGULAR) {
-      /* Fall back to regular. */
-      infos[style] = infos[TERMO_FONT_REGULAR];
-      font->available[style] = true;
-    }
+  font->data[TERMO_FONT_REGULAR] = data;
+  font->data_len[TERMO_FONT_REGULAR] = len;
+  if (!font_is_jetbrains(&infos[TERMO_FONT_REGULAR].info)) {
+    snprintf(err, err_cap, "font %s is not a JetBrains Mono font",
+             regular_path);
+    termo_font_free(font);
+    return false;
+  }
+  font->available[TERMO_FONT_REGULAR] = true;
+  font->style_loaded[TERMO_FONT_REGULAR] = true;
+  for (int style = 1; style < TERMO_FONT_STYLE_COUNT; style++) {
+    char path[1024];
+    if (derive_style_path(regular_path, (TermoFontStyle)style, path,
+                          sizeof(path)))
+      snprintf(font->style_paths[style], sizeof(font->style_paths[style]),
+               "%s", path);
+    font->available[style] = true;
   }
 
   font->pixel_size = config->font_size * pixel_scale;
@@ -559,6 +544,9 @@ void termo_font_free(TermoFont *font) {
     free(font->data[i]);
     font->data[i] = NULL;
     font->data_len[i] = 0;
+    font->available[i] = false;
+    font->style_loaded[i] = false;
+    font->style_paths[i][0] = '\0';
   }
   free(font->info_storage);
   font->info_storage = NULL;
@@ -571,12 +559,33 @@ void termo_font_free(TermoFont *font) {
   }
 }
 
-static const stbtt_fontinfo *style_info(const TermoFont *font,
+static const stbtt_fontinfo *style_info(TermoFont *font,
                                         TermoFontStyle style) {
-  const FontInfo *infos = font->info_storage;
-  if (!infos) return NULL;
+  FontInfo *infos = font->info_storage;
+  if (!infos || !infos[TERMO_FONT_REGULAR].valid) return NULL;
   if (style < 0 || style >= TERMO_FONT_STYLE_COUNT) style = TERMO_FONT_REGULAR;
-  if (!infos[style].valid) style = TERMO_FONT_REGULAR;
+  if (!font->style_loaded[style]) {
+    const char *path = font->style_paths[style];
+    if (path[0]) {
+      unsigned char *data = NULL;
+      size_t len = 0;
+      if (read_file(path, &data, &len) &&
+          init_font_face(&infos[style], data, len)) {
+        font->data[style] = data;
+        font->data_len[style] = len;
+        font->style_loaded[style] = true;
+      } else {
+        free(data);
+        font->style_paths[style][0] = '\0';
+      }
+    }
+    if (!font->style_loaded[style]) {
+      /* Fall back to the regular face. */
+      infos[style] = infos[TERMO_FONT_REGULAR];
+      font->style_loaded[style] = true;
+    }
+  }
+  if (!infos[style].valid) return &infos[TERMO_FONT_REGULAR].info;
   return &infos[style].info;
 }
 
@@ -593,7 +602,7 @@ static uint32_t missing_arrow_fallback(uint32_t cp) {
   }
 }
 
-bool termo_font_has_glyph(const TermoFont *font, TermoFontStyle style,
+bool termo_font_has_glyph(TermoFont *font, TermoFontStyle style,
                           uint32_t codepoint) {
   const stbtt_fontinfo *info = style_info(font, style);
   if (!info) return false;
@@ -604,7 +613,7 @@ bool termo_font_has_glyph(const TermoFont *font, TermoFontStyle style,
          stbtt_FindGlyphIndex(info, (int)fallback) != 0;
 }
 
-bool termo_font_rasterize(const TermoFont *font, TermoFontStyle style,
+bool termo_font_rasterize(TermoFont *font, TermoFontStyle style,
                           uint32_t codepoint, TermoGlyphBitmap *out) {
   memset(out, 0, sizeof(*out));
   const stbtt_fontinfo *info = style_info(font, style);
