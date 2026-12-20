@@ -27,6 +27,8 @@ typedef struct {
   uint32_t cell_height;
   TermoTheme theme;
   TermoOptionAsAlt option_as_alt;
+  /* macOS-style Option/Ctrl+Left/Right word and line navigation. */
+  bool macos_text_nav;
   size_t scrollback_lines;
   size_t scrollback_bytes;
   const char *terminfo_name;

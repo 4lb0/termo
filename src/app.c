@@ -1022,6 +1022,9 @@ int termo_app_run(const TermoConfig *config, const char *const command_argv[],
       .cell_height = (uint32_t)ch,
       .theme = app.config.theme,
       .option_as_alt = app.config.option_as_alt,
+#ifdef __APPLE__
+      .macos_text_nav = true,
+#endif
       .scrollback_lines = app.config.scrollback_lines,
       .scrollback_bytes = app.config.scrollback_bytes,
       .terminfo_name = "xterm-256color",

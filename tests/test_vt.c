@@ -116,6 +116,7 @@ static Term *make_term(Capture *cap, uint16_t cols, uint16_t rows,
       .cell_height = 20,
       .theme = TERMO_THEME_DARK,
       .option_as_alt = TERMO_OPTION_AS_ALT_FALSE,
+      .macos_text_nav = true,
       .scrollback_lines = scrollback_lines,
       .scrollback_bytes = 4u * 1024u * 1024u,
       .terminfo_name = "xterm-256color",
@@ -376,6 +377,26 @@ int main(void) {
   cap_reset(&cap);
   key_event(t, GHOSTTY_KEY_ARROW_UP, GHOSTTY_KEY_ACTION_PRESS, 0, NULL, 0);
   CHECK(cap.len == 3 && memcmp(cap.data, "\x1b[A", 3) == 0);
+  cap_reset(&cap);
+  key_event(t, GHOSTTY_KEY_ARROW_LEFT, GHOSTTY_KEY_ACTION_PRESS,
+            GHOSTTY_MODS_ALT, NULL, 0);
+  CHECK(cap.len == 2 && memcmp(cap.data, "\x1b" "b", 2) == 0);
+  cap_reset(&cap);
+  key_event(t, GHOSTTY_KEY_ARROW_RIGHT, GHOSTTY_KEY_ACTION_PRESS,
+            GHOSTTY_MODS_ALT, NULL, 0);
+  CHECK(cap.len == 2 && memcmp(cap.data, "\x1b" "f", 2) == 0);
+  cap_reset(&cap);
+  key_event(t, GHOSTTY_KEY_ARROW_LEFT, GHOSTTY_KEY_ACTION_PRESS,
+            GHOSTTY_MODS_CTRL, NULL, 0);
+  CHECK(cap.len == 1 && cap.data[0] == 0x01);
+  cap_reset(&cap);
+  key_event(t, GHOSTTY_KEY_ARROW_RIGHT, GHOSTTY_KEY_ACTION_PRESS,
+            GHOSTTY_MODS_CTRL, NULL, 0);
+  CHECK(cap.len == 1 && cap.data[0] == 0x05);
+  cap_reset(&cap);
+  key_event(t, GHOSTTY_KEY_ARROW_LEFT, GHOSTTY_KEY_ACTION_RELEASE,
+            GHOSTTY_MODS_ALT, NULL, 0);
+  CHECK(cap.len == 0);
   write_cstr(t, "\x1b[?1h");
   cap_reset(&cap);
   key_event(t, GHOSTTY_KEY_ARROW_UP, GHOSTTY_KEY_ACTION_PRESS, 0, NULL, 0);

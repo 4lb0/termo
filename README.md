@@ -189,8 +189,11 @@ Text remains JetBrains Mono. Complex emoji sequences are not shaped yet.
 - Printable text and IME text use SDL text input; special and modified keys are
   encoded by libghostty-vt, including application cursor/keypad modes, Kitty
   keyboard protocol, and xterm `modifyOtherKeys`.
-- macOS: `Cmd+C` copy, `Cmd+V` paste, `Cmd+Q`/`Cmd+W` quit. Linux/Windows:
-  `Ctrl+Shift+C` copy, `Ctrl+Shift+V` (and `Shift+Insert`) paste.
+- macOS: `Cmd+C` copy, `Cmd+V` paste, `Cmd+Q`/`Cmd+W` quit.
+  `Option+Left/Right` moves by word (`Esc b`/`Esc f`) and
+  `Control+Left/Right` moves to the start/end of the line (`Ctrl+A`/`Ctrl+E`),
+  matching Terminal.app. Linux/Windows: `Ctrl+Shift+C` copy,
+  `Ctrl+Shift+V` (and `Shift+Insert`) paste.
 - `Shift+PageUp` / `Shift+PageDown` scroll half a page. The mouse wheel scrolls
   three lines, or is reported to applications when mouse reporting is active.
 - Drag with the left button to select. `Shift+drag` selects even while an

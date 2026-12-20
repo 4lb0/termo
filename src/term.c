@@ -290,6 +290,41 @@ static void emit_key_bytes(Term *t, const uint8_t *buf, size_t len) {
 
 void term_key_event(Term *t, const TermKeyInput *in) {
   if (!t || !in) return;
+
+  if (t->opts.macos_text_nav) {
+    GhosttyMods mods = in->mods;
+    bool alt = (mods & GHOSTTY_MODS_ALT) != 0;
+    bool ctrl = (mods & GHOSTTY_MODS_CTRL) != 0;
+    bool shift = (mods & GHOSTTY_MODS_SHIFT) != 0;
+    bool gui = (mods & GHOSTTY_MODS_SUPER) != 0;
+    const uint8_t *seq = NULL;
+    size_t seq_len = 0;
+    if (!shift && !gui) {
+      if (alt && !ctrl) {
+        if (in->key == GHOSTTY_KEY_ARROW_LEFT) {
+          seq = (const uint8_t *)"\x1b" "b";
+          seq_len = 2;
+        } else if (in->key == GHOSTTY_KEY_ARROW_RIGHT) {
+          seq = (const uint8_t *)"\x1b" "f";
+          seq_len = 2;
+        }
+      } else if (ctrl && !alt) {
+        if (in->key == GHOSTTY_KEY_ARROW_LEFT) {
+          seq = (const uint8_t *)"\x01";
+          seq_len = 1;
+        } else if (in->key == GHOSTTY_KEY_ARROW_RIGHT) {
+          seq = (const uint8_t *)"\x05";
+          seq_len = 1;
+        }
+      }
+    }
+    if (seq) {
+      if (in->action != GHOSTTY_KEY_ACTION_RELEASE)
+        emit_key_bytes(t, seq, seq_len);
+      return;
+    }
+  }
+
   ghostty_key_encoder_set_from_terminal(t->key_encoder, t->terminal);
   GhosttyOptionAsAlt oa = (GhosttyOptionAsAlt)t->opts.option_as_alt;
   ghostty_key_encoder_set(t->key_encoder,
