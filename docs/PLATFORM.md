@@ -36,17 +36,19 @@ Validated:
   (Zig 0.17.1) and linking via the installed CMake package.
 
 Packaging notes: CMake builds a standalone `termo.app` bundle
-(`Contents/Info.plist`, `Contents/MacOS/termo`, and
-`Contents/Resources/AppIcon.icns` generated from `assets/logo.svg`) so launching
-from Finder or `open` runs a normal Cocoa app instead of opening the binary in
-Terminal/iTerm. When started with a minimal Finder environment, the POSIX spawn
-layer fills in `HOME`, `USER`, `LOGNAME`, `SHELL`, and a UTF-8 locale
+(`Contents/Info.plist`, `Contents/MacOS/termo`,
+`Contents/Resources/AppIcon.icns` generated from `assets/logo.svg`, and
+`Contents/Frameworks/libSDL3.0.dylib` + `libghostty-vt.1.dylib`). Load commands
+point to `@rpath` with `@executable_path/../Frameworks`, and the bundle is
+ad-hoc signed, so it can be moved to `/Applications` or copied to another Mac
+(arm64) without requiring Homebrew/libghostty-vt installs on the target.
+`cmake --install build-release --prefix /Applications` (or dragging the bundle)
+installs it. Notarization/Developer ID signing and universal (x86_64) builds
+are not implemented. When started with a minimal Finder environment, the POSIX
+spawn layer fills in `HOME`, `USER`, `LOGNAME`, `SHELL`, and a UTF-8 locale
 (`LC_CTYPE`/`LANG`) so shells and tmux do not fall back to the C locale and
-mangle accented, box-drawing, or block characters.
-The bundle still links SDL3 and `libghostty-vt.1.dylib` dynamically from their
-install prefixes; dylib relocation, signing/notarization, and an installer are
-not automated. A minimal ad-hoc distribution set (executable + the two dylibs)
-is about 4.9 MiB uncompressed / 1.7 MiB gzipped.
+mangle accented, box-drawing, or block characters. Uncompressed bundle size is
+about 5 MiB (~1.8 MiB gzipped).
 
 ## Linux (unverified)
 
