@@ -3,15 +3,16 @@
 Measurements taken 2026-12-20 on macOS arm64 (Darwin 24.6.0, AppleClang
 17.0.0) with a Release build (`cmake -DCMAKE_BUILD_TYPE=Release`, Ninja),
 SDL3 3.4.20, libghostty-vt 1.1.0 (built with Zig 0.17.1, ReleaseFast), and
-JetBrains Mono NL at 14 pt. These are measurements on one machine and one
-input/display setup, not universal claims. Re-run the commands below on target
-hardware before drawing conclusions.
+JetBrains Mono NL at 14 pt (measurement build; current defaults are
+JetBrainsMono Nerd Font Mono, 15 pt). These are measurements on one machine and
+one input/display setup, not universal claims. Re-run the commands below on
+target hardware before drawing conclusions.
 
 ## Build artifacts
 
 | Artifact | Size |
 | --- | --- |
-| `termo` executable | 136,536 bytes (~133 KiB) |
+| `termo` executable | 136,776 bytes (~134 KiB) |
 | `libghostty-vt.1.1.0.dylib` (runtime dependency) | 2,283,752 bytes (~2.2 MiB) |
 | `libSDL3.0.dylib` (runtime dependency) | 2,539,536 bytes (~2.4 MiB) |
 | Ad-hoc tar.gz of executable + both dylibs (uncompressed ~4.9 MiB) | 1,810,483 bytes (~1.7 MiB) |

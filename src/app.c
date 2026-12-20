@@ -11,6 +11,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pwd.h>
+#include <unistd.h>
+#endif
 
 typedef struct PtyChunk {
   struct PtyChunk *next;
@@ -907,7 +911,21 @@ int termo_app_run(const TermoConfig *config, const char *const command_argv[],
     if (!shell || !shell[0]) shell = "cmd.exe";
 #else
     const char *shell = app.config.shell[0] ? app.config.shell : getenv("SHELL");
-    if (!shell || !shell[0]) shell = "/bin/sh";
+    if (!shell || !shell[0]) {
+      struct passwd *user = getpwuid(getuid());
+      shell = (user && user->pw_shell && user->pw_shell[0]) ? user->pw_shell
+                                                            : "/bin/sh";
+    }
+    /* When launched from Finder the cwd is "/"; start the shell in $HOME. */
+    char cwd[2];
+    if (getcwd(cwd, sizeof(cwd)) && cwd[0] == '/' && cwd[1] == '\0') {
+      const char *home = getenv("HOME");
+      if (!home || !home[0]) {
+        struct passwd *user = getpwuid(getuid());
+        home = user ? user->pw_dir : NULL;
+      }
+      if (home && home[0]) (void)chdir(home);
+    }
 #endif
     owned_argv = build_shell_argv(&app.config, shell);
     if (!owned_argv) {

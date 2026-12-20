@@ -8,7 +8,7 @@
 | POSIX/ConPTY layer | `platform_posix.c` validated | Same POSIX source; unverified | `platform_win32.c` implemented; unverified |
 | SDL3 window/renderer | Validated (3.4.20; dummy and real Cocoa display) | Expected via SDL3; unverified | Expected via SDL3; unverified |
 | PTY/process lifecycle | Validated by tests + tmux/nvim | Unverified | ConPTY code unverified |
-| Font discovery | Validated (JetBrains Mono) | Expected (DejaVu/Liberation/JetBrains paths); unverified | Expected (Consolas/Windows fonts); unverified |
+| Font discovery | Validated (JetBrainsMono Nerd Font Mono) | Expected (JetBrains paths in `/usr/share/fonts`); unverified | Expected (JetBrains in `C:\Windows\Fonts`); unverified |
 | Input/clipboard/mouse | Encoders/clipboard tested; real GUI smoke validated | Unverified | Unverified |
 | Automated tests | `ctest` 7/7 passing | Not run | Not run |
 | tmux/Neovim compatibility | Validated (`tmux 3.8`, `Neovim 0.12.6`) | Not run | Not run |
@@ -35,11 +35,13 @@ Validated:
 - Building and running libghostty-vt from the official 1.1.0 release tarball
   (Zig 0.17.1) and linking via the installed CMake package.
 
-Packaging notes: the current executable links SDL3 and `libghostty-vt.1.dylib`
-dynamically (`@rpath/libghostty-vt.1.dylib`, Homebrew SDL3 path). A macOS app
-bundle/signing/notarization step is not implemented; the README documents build
-from source. A minimal ad-hoc distribution set (`termo` + the two dylibs) is
-about 4.9 MiB uncompressed / 1.7 MiB gzipped.
+Packaging notes: CMake builds a standalone `termo.app` bundle
+(`Contents/Info.plist` + `Contents/MacOS/termo`) so launching from Finder or
+`open` runs a normal Cocoa app instead of opening the binary in Terminal/iTerm.
+The bundle still links SDL3 and `libghostty-vt.1.dylib` dynamically from their
+install prefixes; dylib relocation, signing/notarization, and an installer are
+not automated. A minimal ad-hoc distribution set (executable + the two dylibs)
+is about 4.9 MiB uncompressed / 1.7 MiB gzipped.
 
 ## Linux (unverified)
 
@@ -49,8 +51,8 @@ Source support is provided through `src/platform_posix.c`:
   `TIOCSCTTY`, `execvp`, `TIOCSWINSZ`, `poll`, signal mask/handler reset.
 - No `openpty`/`libutil` hard dependency; CMake links `util` if a library is
   present for older glibc systems.
-- Font discovery includes `/usr/share/fonts` paths and DejaVu/Liberation
-  fallbacks.
+- Font discovery includes `/usr/share/fonts` paths and requires a JetBrains
+  Mono/Nerd Font installation (there are no non-JetBrains fallbacks).
 
 Not verified in this environment (no Linux host/container was used):
 
@@ -85,8 +87,10 @@ Not verified in this environment (no Windows compiler/runtime/host was used):
 - Correct UTF-8 handling by ConPTY on input and output, Ctrl+C/CTRL_CLOSE
   behavior, resize propagation, and child process-tree termination.
 - `SDL_main`/Windows subsystem entry point and SDL3 DLL deployment.
-- Font discovery fallback (Consolas `consola.ttf`), text input/IME, clipboard
-  and mouse event behavior, and rendering scale on Windows.
+- Font discovery requiring a JetBrains Mono installation in
+  `C:\Windows\Fonts` (or `%LOCALAPPDATA%\Microsoft\Windows\Fonts`), text
+  input/IME, clipboard and mouse event behavior, and rendering scale on
+  Windows.
 - Any automated test target on Windows (`test_pty`/`compat`/`app_smoke` are
   Unix-only; `config`/`vt`/`font`/`render` are expected to compile but were not
   run).

@@ -48,7 +48,7 @@ and handled by libghostty-vt when applications request them.
 | Device/colour/size queries | Supported | VT replies written through `write_pty`; DA uses library defaults; color scheme reports dark/light; XTWINOPS size and in-band size reports use current cell geometry. |
 | Scrollback compression/snapshots/search | Available in lib, not exposed | No UI/commands; not required for primary workflow compatibility. |
 | Kitty graphics / images | Parsed/stored by lib, not drawn | Renderer does not draw image placements. |
-| Ligatures, color emoji, complex shaping, font fallback chains | Not supported | Monospace primary faces with Bold/Italic siblings, U+FFFD/tofu fallback; no HarfBuzz/emoji font. |
+| Ligatures, color emoji, complex shaping, non-JetBrains fonts | Not supported | JetBrains Mono/Nerd Font variants only (Bold/Italic siblings); no HarfBuzz/emoji font and no fallback families. Missing glyphs show U+FFFD or a frame glyph. |
 
 ## Compatibility validation
 
@@ -89,8 +89,9 @@ environment), Linux runtime, Windows runtime.
   link preview or open action.
 - Kitty graphics placements are not rendered; image protocols are not
   advertised.
-- No ligatures, full complex-script shaping, color emoji, or fallback across
-  multiple fonts (missing glyphs become U+FFFD or a frame glyph).
+- No ligatures, full complex-script shaping, color emoji, or non-JetBrains
+  fonts; missing glyphs become U+FFFD or a frame glyph. Blank/space codepoints
+  render as empty glyphs, not replacement characters.
 - Cursor blinking is not animated; cursor is drawn solid to keep idle CPU at
   zero. Blink mode state is still tracked by the terminal.
 - Single window, single terminal; no tabs, splits, fullscreen shortcut, search,

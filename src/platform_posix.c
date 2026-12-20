@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +65,23 @@ TermoPty *termo_pty_spawn(const char *const argv[], const char *term, int cols,
   if (!argv || !argv[0] || cols <= 0 || rows <= 0) {
     snprintf(err, err_cap, "invalid spawn arguments");
     return NULL;
+  }
+
+  /* A GUI app launched from Finder may have a minimal environment. Fill in
+   * the login fields the child shell expects before forking. */
+  struct passwd *pw = getpwuid(getuid());
+  if (pw) {
+    if ((!getenv("HOME") || !getenv("HOME")[0]) && pw->pw_dir && pw->pw_dir[0])
+      setenv("HOME", pw->pw_dir, 1);
+    if ((!getenv("USER") || !getenv("USER")[0]) && pw->pw_name &&
+        pw->pw_name[0])
+      setenv("USER", pw->pw_name, 1);
+    if ((!getenv("LOGNAME") || !getenv("LOGNAME")[0]) && pw->pw_name &&
+        pw->pw_name[0])
+      setenv("LOGNAME", pw->pw_name, 1);
+    if ((!getenv("SHELL") || !getenv("SHELL")[0]) && pw->pw_shell &&
+        pw->pw_shell[0])
+      setenv("SHELL", pw->pw_shell, 1);
   }
 
   TermoPty *pty = calloc(1, sizeof(*pty));

@@ -77,6 +77,44 @@ static void normalize_family(const char *family, char *out, size_t cap) {
   out[j] = '\0';
 }
 
+static bool family_is_jetbrains(const char *family) {
+  char lower[256];
+  size_t j = 0;
+  for (size_t i = 0; family[i] && j + 1 < sizeof(lower); i++) {
+    unsigned char c = (unsigned char)family[i];
+    if (isalnum(c)) lower[j++] = (char)tolower(c);
+  }
+  lower[j] = '\0';
+  return strstr(lower, "jetbrains") != NULL;
+}
+
+static bool name_bytes_contain_jetbrains(const unsigned char *s, int len) {
+  char buf[512];
+  size_t n = 0;
+  for (int i = 0; i < len && n + 1 < sizeof(buf); i++) {
+    unsigned char c = s[i];
+    if (c == 0) continue; /* UTF-16BE ASCII has zero high bytes */
+    if (c < 128) buf[n++] = (char)tolower(c);
+  }
+  buf[n] = '\0';
+  return strstr(buf, "jetbrains") != NULL;
+}
+
+static bool font_is_jetbrains(const stbtt_fontinfo *info) {
+  static const int ids[] = {16, 1, 4, 6};
+  for (size_t k = 0; k < sizeof(ids) / sizeof(ids[0]); k++) {
+    int len = 0;
+    const char *s =
+        stbtt_GetFontNameString(info, &len, 3, 1, 0x409, ids[k]);
+    if (s && len > 0 && name_bytes_contain_jetbrains((const unsigned char *)s, len))
+      return true;
+    s = stbtt_GetFontNameString(info, &len, 1, 0, 0, ids[k]);
+    if (s && len > 0 && name_bytes_contain_jetbrains((const unsigned char *)s, len))
+      return true;
+  }
+  return false;
+}
+
 static bool find_in_dirs(const char *const *dirs, size_t ndirs,
                          const char *const *names, size_t nnames, char *out,
                          size_t out_cap) {
@@ -152,15 +190,20 @@ static bool find_regular_font(const TermoConfig *config, const char *dirs[],
     snprintf(configured[nc++], 256, "%s[wdth,wght].ttf", norm);
     snprintf(configured[nc++], 256, "%s[wght].ttf", norm);
   }
-  const char *names[16];
+  const char *names[24];
   size_t nn = 0;
   for (size_t i = 0; i < nc; i++) names[nn++] = configured[i];
   static const char *fallbacks[] = {
-      "JetBrainsMonoNL-Regular.ttf", "JetBrainsMono-Regular.ttf",
-      "Menlo.ttc",                   "DejaVuSansMono.ttf",
-      "LiberationMono-Regular.ttf",  "consola.ttf",
-      "Consolas.ttf",                "SFNSMono.ttf",
-      "Courier New.ttf",
+      "JetBrainsMonoNLNerdFontMono-Regular.ttf",
+      "JetBrainsMonoNerdFontMono-Regular.ttf",
+      "JetBrainsMonoNLNerdFont-Regular.ttf",
+      "JetBrainsMonoNerdFont-Regular.ttf",
+      "JetBrainsMonoNLNerdFontPropo-Regular.ttf",
+      "JetBrainsMonoNerdFontPropo-Regular.ttf",
+      "JetBrainsMonoNL-Regular.ttf",
+      "JetBrainsMono-Regular.ttf",
+      "JetBrainsMono[wght].ttf",
+      "JetBrainsMonoNL[wght].ttf",
   };
   for (size_t i = 0; i < sizeof(fallbacks) / sizeof(fallbacks[0]); i++)
     names[nn++] = fallbacks[i];
@@ -235,12 +278,22 @@ bool termo_font_load(TermoFont *font, const TermoConfig *config,
   }
   font->info_storage = infos;
 
+  if (!config->font_path[0] && !family_is_jetbrains(config->font_family)) {
+    snprintf(err, err_cap,
+             "only JetBrains Mono fonts are supported (got '%s')",
+             config->font_family);
+    termo_font_free(font);
+    return false;
+  }
+
   const char *dirs[64];
   size_t ndirs = collect_font_dirs(dirs, 64);
   char regular_path[1024];
   if (!find_regular_font(config, dirs, ndirs, regular_path,
                          sizeof(regular_path))) {
-    snprintf(err, err_cap, "no usable font found (tried '%s')",
+    snprintf(err, err_cap,
+             "no JetBrains Mono font found for '%s'; install JetBrains Mono "
+             "or JetBrainsMono Nerd Font Mono",
              config->font_family);
     termo_font_free(font);
     return false;
@@ -265,6 +318,12 @@ bool termo_font_load(TermoFont *font, const TermoConfig *config,
     font->data[style] = data;
     font->data_len[style] = len;
     if (init_font_face(&infos[style], data, len)) {
+      if (style == TERMO_FONT_REGULAR &&
+          !font_is_jetbrains(&infos[style].info)) {
+        snprintf(err, err_cap, "font %s is not a JetBrains Mono font", path);
+        termo_font_free(font);
+        return false;
+      }
       font->available[style] = true;
     } else {
       free(data);
@@ -273,7 +332,8 @@ bool termo_font_load(TermoFont *font, const TermoConfig *config,
     }
   }
   if (!font->available[TERMO_FONT_REGULAR]) {
-    snprintf(err, err_cap, "failed to load font %s", regular_path);
+    snprintf(err, err_cap, "failed to load JetBrains Mono font %s",
+             regular_path);
     termo_font_free(font);
     return false;
   }
@@ -344,6 +404,23 @@ bool termo_font_rasterize(const TermoFont *font, TermoFontStyle style,
   const stbtt_fontinfo *info = style_info(font, style);
   if (!info || codepoint > 0x10FFFF) return false;
   if (stbtt_FindGlyphIndex(info, (int)codepoint) == 0) return false;
+
+  /* Empty glyphs such as U+0020 (space) have zero-size boxes. Treat them as
+   * successfully rasterized blanks instead of falling back to U+FFFD. */
+  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  stbtt_GetCodepointBitmapBox(info, (int)codepoint, font->scale, font->scale,
+                              &x0, &y0, &x1, &y1);
+  out->width = x1 - x0;
+  out->height = y1 - y0;
+  out->xoff = x0;
+  out->yoff = y0;
+  if (out->width <= 0 || out->height <= 0) {
+    out->width = 0;
+    out->height = 0;
+    out->bitmap = NULL;
+    return true;
+  }
+
   unsigned char *bitmap = stbtt_GetCodepointBitmap(
       info, font->scale, font->scale, (int)codepoint, &out->width, &out->height,
       &out->xoff, &out->yoff);

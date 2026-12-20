@@ -91,6 +91,17 @@ static GlyphEntry *cache_lookup(Renderer *r, uint32_t cp, uint8_t style,
   return NULL;
 }
 
+static bool is_blank_codepoint(uint32_t cp) {
+  if (cp == 0x20 || cp == 0x00A0 || cp == 0x1680 || cp == 0x202F ||
+      cp == 0x205F || cp == 0x3000)
+    return true;
+  if (cp >= 0x2000 && cp <= 0x200A) return true;
+  if (cp >= 0xFE00 && cp <= 0xFE0F) return true;   /* variation selectors */
+  if (cp >= 0xE0100 && cp <= 0xE01EF) return true; /* VS supplement */
+  if (cp == 0x200B || cp == 0x200C || cp == 0x200D) return true;
+  return false;
+}
+
 static bool glyph_get(Renderer *r, TermoFontStyle style, uint32_t cp,
                       GlyphEntry *out) {
   bool found = false;
@@ -100,6 +111,17 @@ static bool glyph_get(Renderer *r, TermoFontStyle style, uint32_t cp,
     return true;
   }
   if (!slot) return false;
+
+  if (is_blank_codepoint(cp)) {
+    GlyphEntry blank;
+    memset(&blank, 0, sizeof(blank));
+    blank.cp = cp;
+    blank.style = (uint8_t)style;
+    blank.valid = 1;
+    *slot = blank;
+    *out = blank;
+    return true;
+  }
 
   TermoGlyphBitmap bm;
   if (!termo_font_rasterize(&r->font, style, cp, &bm)) {

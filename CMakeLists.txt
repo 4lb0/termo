@@ -56,12 +56,29 @@ else()
   set(TERMO_PLATFORM_SOURCES src/platform_posix.c)
 endif()
 
-add_executable(termo
-  src/main.c
-  src/app.c
-  src/renderer.c
-  ${TERMO_PLATFORM_SOURCES}
-)
+if(APPLE)
+  add_executable(termo MACOSX_BUNDLE
+    src/main.c
+    src/app.c
+    src/renderer.c
+    ${TERMO_PLATFORM_SOURCES}
+  )
+  set_target_properties(termo PROPERTIES
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Info.plist.in"
+    MACOSX_BUNDLE_BUNDLE_NAME "termo"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "org.termo.termo"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_COPYRIGHT "MIT License"
+  )
+else()
+  add_executable(termo
+    src/main.c
+    src/app.c
+    src/renderer.c
+    ${TERMO_PLATFORM_SOURCES}
+  )
+endif()
 target_include_directories(termo PRIVATE third_party)
 target_link_libraries(termo PRIVATE termo_core SDL3::SDL3)
 target_compile_options(termo PRIVATE ${TERMO_WARNINGS})

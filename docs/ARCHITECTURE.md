@@ -127,9 +127,15 @@ colors, cursor state, row selection ranges, cells, styles, and graphemes from
   in the background color; bar, underline, and hollow-block cursors are drawn
   on top. Moving the cursor marks both the previous and current rows dirty.
   Blinking mode is intentionally drawn solid.
-- **Missing glyphs:** the renderer tries U+FFFD and otherwise draws a thin
+- **Blank and missing glyphs:** whitespace, variation selectors, and zero-width
+  characters are cached as empty glyphs and draw nothing (a space is never a
+  missing glyph). Real missing glyphs try U+FFFD and otherwise draw a thin
   frame so missing characters are visible instead of silently dropped.
 
+Only JetBrains Mono fonts are accepted. Font discovery searches common font
+directories for the configured JetBrains family and JetBrains Mono/NL/Nerd Font
+variants, validates the font family name from the font name table (including
+explicit `font_path`), and fails with an error if no JetBrains font is found.
 Fonts are reloaded only when the display pixel scale changes (for example,
 moving between Retina and non-Retina displays); changing scale clears the
 atlas and forces a full redraw.

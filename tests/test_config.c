@@ -16,8 +16,8 @@ int main(void) {
   TermoConfig c;
   char err[256];
   termo_config_defaults(&c);
-  CHECK(c.font_size == 14.0f);
-  CHECK(strcmp(c.font_family, "JetBrains Mono") == 0);
+  CHECK(c.font_size == 15.0f);
+  CHECK(strcmp(c.font_family, "JetBrainsMono Nerd Font Mono") == 0);
   CHECK(c.theme == TERMO_THEME_DARK);
   CHECK(c.scrollback_lines == 10000);
   CHECK(c.scrollback_bytes == 10u * 1024u * 1024u);

@@ -5,11 +5,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pwd.h>
+#include <unistd.h>
+#endif
 
 void termo_config_defaults(TermoConfig *c) {
   memset(c, 0, sizeof(*c));
-  c->font_size = 14.0f;
-  snprintf(c->font_family, sizeof(c->font_family), "%s", "JetBrains Mono");
+  c->font_size = 15.0f;
+  snprintf(c->font_family, sizeof(c->font_family), "%s",
+           "JetBrainsMono Nerd Font Mono");
   c->theme = TERMO_THEME_DARK;
   c->scrollback_lines = 10000;
   c->scrollback_bytes = 10u * 1024u * 1024u;
@@ -25,8 +30,17 @@ bool termo_config_default_path(char *path, size_t cap) {
   const char *home = getenv("HOME");
   if (!home || !home[0]) {
     const char *profile = getenv("USERPROFILE");
-    if (!profile || !profile[0]) return false;
-    home = profile;
+    if (profile && profile[0]) {
+      home = profile;
+    } else {
+#ifndef _WIN32
+      struct passwd *pw = getpwuid(getuid());
+      if (!pw || !pw->pw_dir || !pw->pw_dir[0]) return false;
+      home = pw->pw_dir;
+#else
+      return false;
+#endif
+    }
   }
   int n = snprintf(path, cap, "%s/.config/termo/config", home);
   return n > 0 && (size_t)n < cap;

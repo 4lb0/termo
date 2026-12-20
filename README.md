@@ -58,14 +58,26 @@ currently unverified; see [docs/PLATFORM.md](docs/PLATFORM.md).
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
-./build/termo
 ```
+
+macOS builds a standalone `termo.app` bundle:
+
+```sh
+open build/termo.app          # or double-click build/termo.app in Finder
+# command-line executable inside the bundle:
+./build/termo.app/Contents/MacOS/termo
+```
+
+Linux/Windows builds produce `build/termo`.
 
 Run a specific command instead of a login shell:
 
 ```sh
+# macOS
+./build/termo.app/Contents/MacOS/termo -- /bin/sh -c "printf 'hello\n'"
+./build/termo.app/Contents/MacOS/termo -- tmux
+# Linux/Windows
 ./build/termo -- /bin/sh -c "printf 'hello\n'"
-./build/termo -- tmux
 ```
 
 CLI options:
@@ -88,21 +100,27 @@ The config file is a small `key = value` file (comments start with `#`).
 Unknown keys and malformed values are errors. Missing file is fine.
 
 ```ini
-font_family = JetBrains Mono
-font_size = 14
+font_family = JetBrainsMono Nerd Font Mono
+font_size = 15
 theme = dark              # dark | light
-# font_path = /path/to/Regular.ttf
+# font_path = /path/to/JetBrainsMonoNerdFontMono-Regular.ttf
 scrollback_lines = 10000  # 0 = unlimited
 scrollback_bytes = 10485760 # 0 = disable scrollback
 # shell = /bin/zsh
 option_as_alt = false     # macOS: false | true | left | right
 ```
 
-Font discovery searches common macOS/Linux/Windows font directories for the
-configured family (including JetBrains Mono / NL variants), then falls back to
-system monospace fonts (Menlo, DejaVu Sans Mono, Liberation Mono, Consolas).
-Bold, italic, and bold-italic sibling files are loaded when found; otherwise
-the regular face is reused. `font_path` selects a specific regular font file.
+Termo is intentionally **JetBrains Mono only**. Font discovery searches common
+macOS/Linux/Windows font directories for the configured JetBrains family
+(`JetBrainsMono Nerd Font Mono` by default) and JetBrains Mono/NL/Nerd Font
+variants; it never falls back to Menlo, DejaVu, Liberation, Consolas, or other
+families. If no JetBrains Mono font is installed, startup fails with a clear
+error. `font_path` must point to a JetBrains Mono font file (verified from the
+font name table). Bold, italic, and bold-italic sibling files are loaded when
+found; otherwise the regular face is reused.
+
+Spaces and other blank Unicode codepoints are rendered as empty glyphs and
+never as replacement characters.
 
 ## Keys and mouse
 
@@ -138,10 +156,12 @@ the regular face is reused. `font_path` selects a specific regular font file.
   OSC 52 clipboard write/read, synchronized output render holds, selection
   extraction, bounded scrollback on large output.
 - `pty`: PTY spawn, environment, window size propagation, I/O, child exit status.
-- `font`: font discovery, metrics, glyph rasterization at two scales.
+- `font`: JetBrains-only discovery/validation, Nerd Font prompt glyphs (branch
+  and powerline arrow when present), metrics, empty-space rasterization, glyph
+  rasterization at two scales, rejection of non-JetBrains fonts.
 - `render`: headless SDL software renderer pixel checks (background, text,
-  truecolor) and readback. Set `TERMO_TEST_REAL_DISPLAY=1` to run it on the real
-  macOS display driver.
+  truecolor, four spaces rendering as blank cells) and readback. Set
+  `TERMO_TEST_REAL_DISPLAY=1` to run it on the real macOS display driver.
 - `compat`: real `tmux` session with panes, resize propagation, prefix+arrow
   pane navigation, and editing/saving a file with `nvim` inside tmux. Skips
   with exit code 77 when `tmux` or `nvim` is unavailable.

@@ -102,6 +102,26 @@ int main(void) {
   CHECK(br == 0x0d && bg == 0x11 && bb == 0x17);
   SDL_DestroySurface(shot);
 
+  /* Four spaces must render as four blank cells, not replacement glyphs. */
+  term_write(term, (const uint8_t *)"\x1b[?25l\x1b[2J\x1b[H    ", 17);
+  dirty = term_update_render(term);
+  renderer_invalidate(r);
+  CHECK(renderer_draw(r, term_render_state(term), dirty, (uint16_t)cols,
+                      (uint16_t)rows));
+  term_render_clean(term);
+  shot = NULL;
+  CHECK(renderer_readback(r, &shot));
+  int non_bg = 0;
+  for (int y = 0; y < shot->h; y++) {
+    for (int x = 0; x < shot->w; x++) {
+      uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
+      if (!SDL_ReadSurfacePixel(shot, x, y, &pr, &pg, &pb, &pa)) continue;
+      if (pr != 0x0d || pg != 0x11 || pb != 0x17) non_bg++;
+    }
+  }
+  SDL_DestroySurface(shot);
+  CHECK(non_bg == 0);
+
   renderer_free(r);
   term_free(term);
   SDL_DestroyRenderer(sdl);
