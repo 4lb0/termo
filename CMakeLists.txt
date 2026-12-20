@@ -1,0 +1,118 @@
+cmake_minimum_required(VERSION 3.21)
+project(termo VERSION 0.1.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(CTest)
+
+if(MSVC)
+  set(TERMO_WARNINGS /W4)
+else()
+  set(TERMO_WARNINGS -Wall -Wextra -Wpedantic -Wshadow)
+endif()
+
+if(DEFINED ENV{HOME})
+  list(APPEND CMAKE_PREFIX_PATH "$ENV{HOME}/.local")
+endif()
+
+find_package(SDL3 3.2 CONFIG REQUIRED)
+find_package(ghostty-vt 1.1 CONFIG REQUIRED)
+# The ghostty-vt package exports both an rpath linker option and its library
+# directory, which makes CMake pass a duplicate -rpath and ld warns. Keep the
+# directory (CMake derives the build rpath from it) and drop the duplicate.
+if(TARGET ghostty-vt::ghostty-vt)
+  get_target_property(_ghostty_link_options ghostty-vt::ghostty-vt
+                      INTERFACE_LINK_OPTIONS)
+  if(_ghostty_link_options)
+    list(FILTER _ghostty_link_options EXCLUDE REGEX "rpath")
+    set_target_properties(ghostty-vt::ghostty-vt PROPERTIES
+                          INTERFACE_LINK_OPTIONS "${_ghostty_link_options}")
+  endif()
+endif()
+
+add_library(termo_core STATIC
+  src/config.c
+  src/font.c
+  src/term.c
+)
+target_include_directories(termo_core PUBLIC src)
+target_include_directories(termo_core PRIVATE third_party)
+target_link_libraries(termo_core PUBLIC ghostty-vt::ghostty-vt)
+if(UNIX AND NOT APPLE)
+  target_link_libraries(termo_core PUBLIC m)
+  find_library(TERMO_UTIL_LIBRARY util)
+  if(TERMO_UTIL_LIBRARY)
+    target_link_libraries(termo_core PUBLIC ${TERMO_UTIL_LIBRARY})
+  endif()
+endif()
+target_compile_options(termo_core PRIVATE ${TERMO_WARNINGS})
+
+if(WIN32)
+  set(TERMO_PLATFORM_SOURCES src/platform_win32.c)
+else()
+  set(TERMO_PLATFORM_SOURCES src/platform_posix.c)
+endif()
+
+add_executable(termo
+  src/main.c
+  src/app.c
+  src/renderer.c
+  ${TERMO_PLATFORM_SOURCES}
+)
+target_include_directories(termo PRIVATE third_party)
+target_link_libraries(termo PRIVATE termo_core SDL3::SDL3)
+target_compile_options(termo PRIVATE ${TERMO_WARNINGS})
+
+if(BUILD_TESTING)
+  add_executable(test_config tests/test_config.c src/config.c)
+  target_include_directories(test_config PRIVATE src)
+  target_compile_options(test_config PRIVATE ${TERMO_WARNINGS})
+  add_test(NAME config COMMAND test_config)
+
+  add_executable(test_vt tests/test_vt.c)
+  target_link_libraries(test_vt PRIVATE termo_core)
+  target_compile_options(test_vt PRIVATE ${TERMO_WARNINGS})
+  add_test(NAME vt COMMAND test_vt)
+
+  add_executable(test_font tests/test_font.c src/font.c src/config.c)
+  target_include_directories(test_font PRIVATE src third_party)
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(test_font PRIVATE m)
+  endif()
+  target_compile_options(test_font PRIVATE ${TERMO_WARNINGS})
+  add_test(NAME font COMMAND test_font)
+
+  add_executable(test_render tests/test_render.c src/renderer.c)
+  target_include_directories(test_render PRIVATE src third_party)
+  target_link_libraries(test_render PRIVATE termo_core SDL3::SDL3)
+  target_compile_options(test_render PRIVATE ${TERMO_WARNINGS})
+  add_test(NAME render COMMAND test_render)
+  set_tests_properties(render PROPERTIES
+    ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software"
+    TIMEOUT 15)
+
+  if(UNIX)
+    add_executable(test_pty tests/test_pty.c ${TERMO_PLATFORM_SOURCES})
+    target_link_libraries(test_pty PRIVATE termo_core)
+    target_compile_options(test_pty PRIVATE ${TERMO_WARNINGS})
+    add_test(NAME pty COMMAND test_pty)
+    set_tests_properties(pty PROPERTIES TIMEOUT 15)
+
+    add_executable(test_compat tests/test_compat.c ${TERMO_PLATFORM_SOURCES})
+    target_link_libraries(test_compat PRIVATE termo_core)
+    target_compile_options(test_compat PRIVATE ${TERMO_WARNINGS})
+    add_test(NAME compat COMMAND test_compat)
+    set_tests_properties(compat PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 40)
+
+    add_test(NAME app_smoke
+      COMMAND ${CMAKE_COMMAND} -E env
+              SDL_VIDEODRIVER=dummy
+              SDL_RENDER_DRIVER=software
+              $<TARGET_FILE:termo> -- /bin/sh -c "printf 'hello\\n'; exit 0"
+    )
+    set_tests_properties(app_smoke PROPERTIES TIMEOUT 15)
+  endif()
+endif()

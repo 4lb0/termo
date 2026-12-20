@@ -1,2 +1,6 @@
-# Build file
-termo
+# Build outputs
+/build/
+/build-*/
+/CMakeFiles/
+/compile_commands.json
+/termo
