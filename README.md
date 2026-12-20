@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="termo logo" width="180">
+</p>
+
 # termo
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -9,6 +13,8 @@ SDL3 for windowing and rendering, and a vendored copy of
 
 The design goals, in order: correct terminal behavior, low memory use, near-zero
 idle CPU, fast startup, minimal dependencies, and a small maintainable codebase.
+
+![termo screenshot](assets/screenshot.png)
 
 ## Table of contents
 
