@@ -218,26 +218,38 @@ Text remains JetBrains Mono. Complex emoji sequences are not shaped yet.
 
 `ctest --test-dir build --output-on-failure` runs:
 
-- `config`: config parsing and validation.
-- `vt`: fragmented writes, SGR/truecolor, wide and combining Unicode, cursor,
-  alternate screen, resize, scrollback/viewport, legacy/Kitty key encoding,
-  mouse encoding, focus reporting, bracketed/unsafe paste, title/bell,
-  OSC 52 clipboard write/read, synchronized output render holds, selection
-  extraction, OSC 8/plain URL link detection, bounded scrollback on large output.
-- `pty`: PTY spawn, environment, window size propagation, I/O, child exit status.
-- `font`: JetBrains-only discovery/validation, Nerd Font prompt glyphs (branch
-  and powerline arrow when present), metrics, empty-space rasterization, color
-  emoji rasterization, glyph rasterization at two scales, rejection of
-  non-JetBrains fonts.
+- `config`: defaults, parsing/validation, comments and quoting, config file
+  loading, missing/malformed files with line context, and path resolution.
+- `vt`: fragmented byte/UTF-8/SGR writes, SGR/truecolor, wide and combining
+  Unicode, cursor, alternate screen, resize, scrollback/viewport, legacy/Kitty
+  key encoding, modifyOtherKeys, mouse encoding/formats, focus reporting,
+  bracketed/unsafe paste, title/bell, cursor/size/color-scheme queries, OSC 52
+  clipboard write/read, synchronized output render holds (including release by
+  resize/reset), selection extraction (multi-line, reversed, clamped, wide),
+  OSC 8/plain URL link detection, light theme reporting, no-callback terminals,
+  and bounded scrollback on large output.
+- `pty`: PTY spawn validation, environment and UTF-8 locale propagation, window
+  size propagation and clamping, small and large I/O bursts, read timeouts and
+  wake cancellation, exec failure/exit status, EOF handling, and repeated
+  spawn/free cleanup.
+- `font`: JetBrains-only discovery/validation, style fallback, Nerd Font prompt
+  glyphs (branch and powerline arrow when present), metrics, empty-space
+  rasterization, color emoji rasterization at multiple sizes, rejection of
+  non-JetBrains fonts, and safe rejection of malformed/truncated font files.
 - `render`: headless SDL software renderer pixel checks (background, text,
   truecolor, four spaces rendering as blank cells, color emoji, decomposed
-  accents) and readback. Set
-  `TERMO_TEST_REAL_DISPLAY=1` to run it on the real macOS display driver.
+  accents, partial-row updates, selection/underline colors, cursor shapes,
+  cursor-only movement), window resize, display-scale font reload, failed
+  reload/init cleanup, glyph/emoji atlas cache reset under stress, and readback.
+  Set `TERMO_TEST_REAL_DISPLAY=1` to run it on the real macOS display driver.
 - `compat`: real `tmux` session with panes, resize propagation, prefix+arrow
   pane navigation, and editing/saving a file with `nvim` inside tmux. Skips
   with exit code 77 when `tmux` or `nvim` is unavailable.
 - `app_smoke`: launches the actual `termo` executable under SDL's dummy video
   driver and runs a shell command to completion.
+- `cli`: exercises `--help`, `--version`, invalid/missing CLI options,
+  config-file failures, CLI overrides, missing/empty config files, and startup
+  failure cleanup through the real executable under the dummy video driver.
 
 ## Known limitations
 

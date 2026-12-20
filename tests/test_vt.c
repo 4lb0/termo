@@ -99,8 +99,8 @@ static void cb_clip_read(void *ud, const GhosttyClipboardRead *read) {
   read->reply(read, &reply);
 }
 
-static Term *make_term(Capture *cap, uint16_t cols, uint16_t rows,
-                       size_t scrollback_lines) {
+static Term *make_term_theme(Capture *cap, uint16_t cols, uint16_t rows,
+                             size_t scrollback_lines, TermoTheme theme) {
   TermCallbacks callbacks = {
       .userdata = cap,
       .write_pty = cb_write,
@@ -114,7 +114,7 @@ static Term *make_term(Capture *cap, uint16_t cols, uint16_t rows,
       .rows = rows,
       .cell_width = 10,
       .cell_height = 20,
-      .theme = TERMO_THEME_DARK,
+      .theme = theme,
       .option_as_alt = TERMO_OPTION_AS_ALT_FALSE,
       .macos_text_nav = true,
       .scrollback_lines = scrollback_lines,
@@ -129,6 +129,11 @@ static Term *make_term(Capture *cap, uint16_t cols, uint16_t rows,
     exit(1);
   }
   return t;
+}
+
+static Term *make_term(Capture *cap, uint16_t cols, uint16_t rows,
+                       size_t scrollback_lines) {
+  return make_term_theme(cap, cols, rows, scrollback_lines, TERMO_THEME_DARK);
 }
 
 static void write_cstr(Term *t, const char *s) {
@@ -265,6 +270,25 @@ int main(void) {
     CHECK(cells_match(&cells[i], ch));
   }
   CHECK(cells[5].len == 0);
+  term_render_clean(t);
+
+  /* Fragmented UTF-8 and SGR split across single-byte writes. */
+  write_cstr(t, "\x1b[2J\x1b[H");
+  const uint8_t frag[] = "\x1b[38;2;1;2;3m\xc3\xa9X";
+  for (size_t i = 0; i < sizeof(frag) - 1; i++)
+    term_write(t, &frag[i], 1);
+  term_update_render(t);
+  CHECK(get_row_cells(state, 0, cells, 128, &count));
+  CHECK(cells[0].len == 1 && cells[0].cps[0] == 0x00e9);
+  CHECK(cells[0].has_fg && cells[0].fg.r == 1 && cells[0].fg.g == 2 &&
+        cells[0].fg.b == 3);
+  CHECK(cells_match(&cells[1], "X"));
+  CHECK(cells[1].has_fg && cells[1].fg.r == 1 && cells[1].fg.g == 2 &&
+        cells[1].fg.b == 3);
+  term_render_clean(t);
+  /* Restore the line expected by the following SGR test. */
+  write_cstr(t, "\x1b[2J\x1b[H" "Hello");
+  term_update_render(t);
   term_render_clean(t);
 
   /* SGR bold + truecolor. */
@@ -414,6 +438,24 @@ int main(void) {
   CHECK(cap.len == 0);
   write_cstr(t, "\033c");
 
+  /* Backarrow mode, modifyOtherKeys, and application keypad. */
+  write_cstr(t, "\x1b[?67h");
+  cap_reset(&cap);
+  key_event(t, GHOSTTY_KEY_BACKSPACE, GHOSTTY_KEY_ACTION_PRESS, 0, NULL, 0);
+  CHECK(cap.len == 1 && cap.data[0] == 0x08);
+  write_cstr(t, "\x1b[?67l");
+  cap_reset(&cap);
+  key_event(t, GHOSTTY_KEY_BACKSPACE, GHOSTTY_KEY_ACTION_PRESS, 0, NULL, 0);
+  CHECK(cap.len == 1 && cap.data[0] == 0x7f);
+
+  write_cstr(t, "\x1b[>4;2m");
+  cap_reset(&cap);
+  key_event(t, GHOSTTY_KEY_C, GHOSTTY_KEY_ACTION_PRESS, GHOSTTY_MODS_CTRL,
+            "c", 'c');
+  CHECK(cap.len > 0 && memcmp(cap.data, "\x1b[27;5;99~", 11) == 0);
+  write_cstr(t, "\x1b[>4;0m");
+  write_cstr(t, "\033c");
+
   /* Mouse reporting SGR (button-event mode so drags are reported). */
   write_cstr(t, "\x1b[?1000h\x1b[?1002h\x1b[?1006h");
   cap_reset(&cap);
@@ -449,6 +491,43 @@ int main(void) {
   mouse.x = 12.0f;
   term_mouse_event(t, &mouse);
   CHECK(cap_contains(&cap, "\x1b[<64;2;2M"));
+  write_cstr(t, "\033c");
+
+  /* Additional mouse formats and any-event motion without a button. */
+  write_cstr(t, "\x1b[?1000h\x1b[?1015h");
+  cap_reset(&cap);
+  mouse = (TermMouseInput){
+      .action = GHOSTTY_MOUSE_ACTION_PRESS,
+      .button = GHOSTTY_MOUSE_BUTTON_LEFT,
+      .has_button = true,
+      .mods = 0,
+      .x = 12.0f,
+      .y = 20.0f,
+      .any_button_pressed = true,
+  };
+  term_mouse_event(t, &mouse);
+  CHECK(cap_contains(&cap, "\x1b[32;2;2M"));
+  write_cstr(t, "\033c");
+
+  write_cstr(t, "\x1b[?1000h\x1b[?1016h");
+  cap_reset(&cap);
+  term_mouse_event(t, &mouse);
+  CHECK(cap_contains(&cap, "\x1b[<0;12;20M"));
+  write_cstr(t, "\033c");
+
+  write_cstr(t, "\x1b[?1003h\x1b[?1006h");
+  cap_reset(&cap);
+  mouse = (TermMouseInput){
+      .action = GHOSTTY_MOUSE_ACTION_MOTION,
+      .button = GHOSTTY_MOUSE_BUTTON_UNKNOWN,
+      .has_button = false,
+      .mods = 0,
+      .x = 22.0f,
+      .y = 20.0f,
+      .any_button_pressed = false,
+  };
+  term_mouse_event(t, &mouse);
+  CHECK(cap_contains(&cap, "\x1b[<35;3;2M"));
   write_cstr(t, "\033c");
 
   /* Focus reporting. */
@@ -494,6 +573,10 @@ int main(void) {
   char title[128];
   CHECK(term_title(t, title, sizeof(title)));
   CHECK(strcmp(title, "hello title") == 0);
+  char short_title[5];
+  CHECK(term_title(t, short_title, sizeof(short_title)));
+  CHECK(strcmp(short_title, "hell") == 0);
+  CHECK(!term_title(t, short_title, 0));
   write_cstr(t, "\x07");
   CHECK(cap.bells == 1);
   int writes_before = cap.clip_writes;
@@ -506,11 +589,57 @@ int main(void) {
   CHECK(cap.clip_reads == reads_before + 1);
   CHECK(cap_contains(&cap, "Y2xpcA=="));
 
+  /* Cursor position, XTWINOPS size, in-band size, and color scheme queries. */
+  write_cstr(t, "\033c");
+  CHECK(term_resize(t, 80, 24, 10, 20));
+  term_update_render(t);
+  term_render_clean(t);
+  cap_reset(&cap);
+  write_cstr(t, "\x1b[3;7H\x1b[6n");
+  CHECK(cap_contains(&cap, "\x1b[3;7R"));
+  cap_reset(&cap);
+  write_cstr(t, "\x1b[18t");
+  CHECK(cap_contains(&cap, "\x1b[8;24;80t"));
+  cap_reset(&cap);
+  write_cstr(t, "\x1b[14t");
+  CHECK(cap_contains(&cap, "\x1b[4;480;800t"));
+  cap_reset(&cap);
+  write_cstr(t, "\x1b[16t");
+  CHECK(cap_contains(&cap, "\x1b[6;20;10t"));
+  cap_reset(&cap);
+  write_cstr(t, "\x1b[19t");
+  CHECK(cap_contains(&cap, "\x1b[9;24;80t"));
+  cap_reset(&cap);
+  write_cstr(t, "\x1b[?2048h");
+  CHECK(cap_contains(&cap, "\x1b[48;24;80;480;800t"));
+  write_cstr(t, "\x1b[?2048l");
+  cap_reset(&cap);
+  write_cstr(t, "\x1b[?996n");
+  CHECK(cap_contains(&cap, "\x1b[?997;1n"));
+
   /* Render hold for synchronized output. */
   write_cstr(t, "\x1b[?2026h");
   CHECK(term_is_render_held(t));
   CHECK(term_update_render(t) == GHOSTTY_RENDER_STATE_DIRTY_FALSE);
   write_cstr(t, "\x1b[?2026l");
+  CHECK(!term_is_render_held(t));
+  CHECK(term_update_render(t) != GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+  term_render_clean(t);
+
+  /* Resize and terminal reset release a render hold. */
+  write_cstr(t, "\x1b[?2026h");
+  CHECK(term_is_render_held(t));
+  write_cstr(t, "held");
+  CHECK(term_update_render(t) == GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+  CHECK(term_resize(t, 80, 24, 10, 20));
+  CHECK(!term_is_render_held(t));
+  CHECK(term_update_render(t) != GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+  term_render_clean(t);
+  write_cstr(t, "\x1b[?2026h");
+  CHECK(term_is_render_held(t));
+  write_cstr(t, "held2");
+  CHECK(term_update_render(t) == GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+  write_cstr(t, "\033c");
   CHECK(!term_is_render_held(t));
   CHECK(term_update_render(t) != GHOSTTY_RENDER_STATE_DIRTY_FALSE);
   term_render_clean(t);
@@ -534,6 +663,45 @@ int main(void) {
   CHECK(get_row_cells(state, 0, cells, 128, &count));
   CHECK(!cells[0].selected);
   CHECK(!term_selection_text(t, &sel_text, &sel_len));
+  term_render_clean(t);
+
+  /* Multi-line selection, reversed endpoints, clamping, and wide graphemes. */
+  write_cstr(t, "\033c" "abc\r\ndef");
+  term_update_render(t);
+  term_render_clean(t);
+  CHECK(term_set_selection_viewport(t, 0, 0, 2, 1));
+  term_update_render(t);
+  CHECK(get_row_cells(state, 0, cells, 128, &count));
+  CHECK(cells[0].selected);
+  CHECK(term_selection_text(t, &sel_text, &sel_len));
+  CHECK(sel_text && strcmp(sel_text, "abc\ndef") == 0 && sel_len == 7);
+  term_free_text(sel_text);
+  CHECK(term_set_selection_viewport(t, 2, 1, 0, 0));
+  CHECK(term_selection_text(t, &sel_text, &sel_len));
+  CHECK(sel_text && strcmp(sel_text, "abc\ndef") == 0);
+  term_free_text(sel_text);
+  CHECK(term_set_selection_viewport(t, -5, -5, 999, 999));
+  term_update_render(t);
+  CHECK(term_selection_text(t, &sel_text, &sel_len));
+  CHECK(sel_text != NULL && strstr(sel_text, "abc") != NULL);
+  term_free_text(sel_text);
+  term_clear_selection(t);
+  term_update_render(t);
+  term_render_clean(t);
+
+  write_cstr(t, "\x1b[2J\x1b[H\xe4\xb8\xad" "a");
+  term_update_render(t);
+  term_render_clean(t);
+  CHECK(term_set_selection_viewport(t, 0, 0, 0, 0));
+  CHECK(term_selection_text(t, &sel_text, &sel_len));
+  CHECK(sel_text && strcmp(sel_text, "\xe4\xb8\xad") == 0 && sel_len == 3);
+  term_free_text(sel_text);
+  term_clear_selection(t);
+  sel_text = NULL;
+  sel_len = 99;
+  CHECK(!term_selection_text(t, &sel_text, &sel_len));
+  CHECK(sel_text == NULL && sel_len == 0);
+  term_update_render(t);
   term_render_clean(t);
 
   /* Clickable links: OSC 8 hyperlinks and plain URLs with trailing punctuation
@@ -572,6 +740,80 @@ int main(void) {
   CHECK(term_update_render(t2) != GHOSTTY_RENDER_STATE_DIRTY_FALSE);
   term_free(t2);
   free(cap2.data);
+
+  /* Default geometry, no optional callbacks, and resize clamping to 1x1. */
+  {
+    TermCallbacks none = {0};
+    TermOptions opts = {
+        .cols = 0,
+        .rows = 0,
+        .cell_width = 0,
+        .cell_height = 0,
+        .theme = TERMO_THEME_DARK,
+        .option_as_alt = TERMO_OPTION_AS_ALT_FALSE,
+        .scrollback_lines = 100,
+        .scrollback_bytes = 4096,
+        .terminfo_name = NULL,
+        .callbacks = none,
+    };
+    char err[256];
+    Term *nt = NULL;
+    CHECK(term_init(&nt, &opts, err, sizeof(err)));
+    GhosttyRenderState ns = term_render_state(nt);
+    CHECK(ns != NULL);
+    CHECK(term_update_render(nt) != GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+    uint16_t nc = 0, nr = 0;
+    ghostty_render_state_get(ns, GHOSTTY_RENDER_STATE_DATA_COLS, &nc);
+    ghostty_render_state_get(ns, GHOSTTY_RENDER_STATE_DATA_ROWS, &nr);
+    CHECK(nc == 80 && nr == 24);
+    term_render_clean(nt);
+
+    const char *queries =
+        "\x1b[6n\x07\x1b]2;t\x07\x1b]52;c;aGk=\x07\x1b]52;c;?\x07";
+    term_write(nt, (const uint8_t *)queries, strlen(queries));
+    bool no_cb_pasted = false;
+    CHECK(term_paste(nt, "x", 1, true, &no_cb_pasted) == GHOSTTY_SUCCESS);
+    CHECK(no_cb_pasted);
+    no_cb_pasted = true;
+    CHECK(term_paste(nt, NULL, 0, false, &no_cb_pasted) == GHOSTTY_SUCCESS);
+    CHECK(!no_cb_pasted);
+
+    CHECK(term_resize(nt, 0, 0, 0, 0));
+    CHECK(term_update_render(nt) != GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+    ghostty_render_state_get(ns, GHOSTTY_RENDER_STATE_DATA_COLS, &nc);
+    ghostty_render_state_get(ns, GHOSTTY_RENDER_STATE_DATA_ROWS, &nr);
+    CHECK(nc == 1 && nr == 1);
+    term_render_clean(nt);
+
+    char tiny[4];
+    CHECK(!term_title(nt, tiny, 0));
+    term_free(nt);
+  }
+
+  /* Light theme palette and color-scheme report. */
+  {
+    Capture lcap;
+    memset(&lcap, 0, sizeof(lcap));
+    Term *lt = make_term_theme(&lcap, 80, 24, 1000, TERMO_THEME_LIGHT);
+    GhosttyRenderState ls = term_render_state(lt);
+    CHECK(term_update_render(lt) != GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+    GhosttyRenderStateColors lcolors =
+        GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+    CHECK(ghostty_render_state_get(ls, GHOSTTY_RENDER_STATE_DATA_COLORS,
+                                   &lcolors) == GHOSTTY_SUCCESS);
+    CHECK(lcolors.background.r == 0xff && lcolors.background.g == 0xff &&
+          lcolors.background.b == 0xff);
+    CHECK(lcolors.foreground.r == 0x1f && lcolors.foreground.g == 0x23 &&
+          lcolors.foreground.b == 0x28);
+    term_render_clean(lt);
+    cap_reset(&lcap);
+    write_cstr(lt, "\x1b[?996n");
+    CHECK(cap_contains(&lcap, "\x1b[?997;2n"));
+    write_cstr(lt, "\x1b]2;light title\x07");
+    CHECK(strcmp(lcap.title, "light title") == 0);
+    term_free(lt);
+    free(lcap.data);
+  }
 
   free(cap.data);
   printf("test_vt: ok\n");

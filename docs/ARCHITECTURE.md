@@ -155,6 +155,9 @@ Only JetBrains Mono fonts are accepted. Font discovery searches common font
 directories for the configured JetBrains family and JetBrains Mono/NL/Nerd Font
 variants, validates the font family name from the font name table (including
 explicit `font_path`), and fails with an error if no JetBrains font is found.
+Before handing data to `stb_truetype`, `font.c` structurally validates the SFNT
+or TTC directory and the tables it reads on initialization, so malformed or
+truncated font files are rejected instead of causing out-of-bounds reads.
 Fonts are reloaded only when the display pixel scale changes (for example,
 moving between Retina and non-Retina displays); changing scale clears the
 atlas and forces a full redraw.

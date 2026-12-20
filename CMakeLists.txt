@@ -145,8 +145,9 @@ if(BUILD_TESTING)
     TIMEOUT 15)
 
   if(UNIX)
+    find_package(Threads REQUIRED)
     add_executable(test_pty tests/test_pty.c ${TERMO_PLATFORM_SOURCES})
-    target_link_libraries(test_pty PRIVATE termo_core)
+    target_link_libraries(test_pty PRIVATE termo_core Threads::Threads)
     target_compile_options(test_pty PRIVATE ${TERMO_WARNINGS})
     add_test(NAME pty COMMAND test_pty)
     set_tests_properties(pty PROPERTIES TIMEOUT 15)
@@ -164,5 +165,13 @@ if(BUILD_TESTING)
               $<TARGET_FILE:termo> -- /bin/sh -c "printf 'hello\\n'; exit 0"
     )
     set_tests_properties(app_smoke PROPERTIES TIMEOUT 15)
+
+    add_test(NAME cli
+      COMMAND ${CMAKE_COMMAND}
+              -DTERMO=$<TARGET_FILE:termo>
+              -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.cmake
+    )
+    set_tests_properties(cli PROPERTIES TIMEOUT 30)
   endif()
 endif()

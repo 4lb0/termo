@@ -58,14 +58,186 @@ static bool read_file(const char *path, unsigned char **out, size_t *out_len) {
   return true;
 }
 
-static bool init_font_face(FontInfo *fi, unsigned char *data, size_t len) {
-  if (!data || len == 0) return false;
-  int offset = stbtt_GetFontOffsetForIndex(data, 0);
-  if (offset < 0) offset = 0;
-  if (!stbtt_InitFont(&fi->info, data, offset)) {
-    fi->valid = false;
+typedef struct {
+  uint32_t off;
+  uint32_t len;
+  bool present;
+} FontTable;
+
+static uint16_t font_u16(const unsigned char *p) {
+  return (uint16_t)((p[0] << 8) | p[1]);
+}
+
+static uint32_t font_u32(const unsigned char *p) {
+  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+         ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static bool font_tag_is(const unsigned char *p, const char tag[4]) {
+  return p[0] == (unsigned char)tag[0] && p[1] == (unsigned char)tag[1] &&
+         p[2] == (unsigned char)tag[2] && p[3] == (unsigned char)tag[3];
+}
+
+static bool valid_sfnt_magic(uint32_t v) {
+  return v == 0x00010000u || v == 0x4f54544fu /* OTTO */ ||
+         v == 0x74727565u /* true */ || v == 0x74797031u /* typ1 */;
+}
+
+static bool valid_cmap_subtable(const unsigned char *cmap, uint32_t cmap_len,
+                                uint32_t sub) {
+  if (sub > cmap_len || cmap_len - sub < 4) return false;
+  const unsigned char *p = cmap + sub;
+  uint32_t remain = cmap_len - sub;
+  uint16_t format = font_u16(p);
+  if (format == 0 || format == 2 || format == 4 || format == 6) {
+    if (remain < 6) return false;
+    uint16_t length = font_u16(p + 2);
+    if (length < 6 || length > remain) return false;
+    if (format == 0 && length < 262) return false;
+    if (format == 2 && length < 6 + 512) return false;
+    if (format == 4) {
+      if (length < 16) return false;
+      uint16_t seg_count_x2 = font_u16(p + 6);
+      if ((seg_count_x2 & 1) || seg_count_x2 == 0) return false;
+      uint32_t seg_count = seg_count_x2 / 2;
+      if ((uint64_t)16 + (uint64_t)seg_count * 8 > length) return false;
+    }
+    if (format == 6) {
+      if (length < 10) return false;
+      uint16_t count = font_u16(p + 8);
+      if ((uint32_t)10 + (uint32_t)count * 2 > length) return false;
+    }
+    return true;
+  }
+  if (format == 12 || format == 13) {
+    if (remain < 16) return false;
+    uint32_t length = font_u32(p + 4);
+    if (length < 16 || length > remain) return false;
+    uint32_t groups = font_u32(p + 12);
+    if ((uint64_t)groups > ((uint64_t)length - 16) / 12) return false;
+    return true;
+  }
+  if (format == 14) {
+    if (remain < 10) return false;
+    uint32_t length = font_u32(p + 2);
+    if (length < 10 || length > remain) return false;
+    uint32_t records = font_u32(p + 6);
+    if ((uint64_t)records > ((uint64_t)length - 10) / 11) return false;
+    return true;
+  }
+  return false;
+}
+
+static bool valid_name_table(const unsigned char *data, FontTable t) {
+  if (t.len < 6) return false;
+  const unsigned char *nt = data + t.off;
+  uint16_t count = font_u16(nt + 2);
+  uint16_t string_offset = font_u16(nt + 4);
+  if ((size_t)count > ((size_t)t.len - 6) / 12) return false;
+  if (string_offset > t.len) return false;
+  for (uint16_t i = 0; i < count; i++) {
+    const unsigned char *rec = nt + 6 + 12 * i;
+    uint16_t len = font_u16(rec + 8);
+    uint16_t off = font_u16(rec + 10);
+    uint32_t pos = (uint32_t)string_offset + off;
+    if (pos > t.len || len > t.len - pos) return false;
+  }
+  return true;
+}
+
+/* stb_truetype trusts its input. Structurally validate the SFNT directory and
+ * the tables it reads on initialization so malformed files are rejected
+ * instead of causing out-of-bounds reads. */
+static bool validate_font_data(const unsigned char *data, size_t len,
+                               int *out_offset) {
+  if (!data || len < 12 || len > 0x7fffffffu) return false;
+  uint32_t base = 0;
+  if (font_tag_is(data, "ttcf")) {
+    if (len < 16) return false;
+    uint32_t version = font_u32(data + 4);
+    if (version != 0x00010000u && version != 0x00020000u) return false;
+    uint32_t count = font_u32(data + 8);
+    if (count == 0 || count > (len - 12) / 4) return false;
+    base = font_u32(data + 12);
+  } else {
+    if (!valid_sfnt_magic(font_u32(data))) return false;
+  }
+  if (base > len || len - base < 12) return false;
+  const unsigned char *font = data + base;
+  size_t font_len = len - base;
+  if (!valid_sfnt_magic(font_u32(font))) return false;
+  uint16_t num_tables = font_u16(font + 4);
+  if (num_tables == 0 ||
+      (size_t)num_tables > (font_len - 12) / 16)
+    return false;
+
+  FontTable head = {0}, hhea = {0}, hmtx = {0}, cmap = {0};
+  FontTable maxp = {0}, glyf = {0}, loca = {0}, cff = {0}, name = {0};
+  for (uint16_t i = 0; i < num_tables; i++) {
+    const unsigned char *rec = font + 12 + 16 * i;
+    uint32_t off = font_u32(rec + 8);
+    uint32_t tlen = font_u32(rec + 12);
+    if (off > len || tlen > len - off) return false;
+    FontTable t = {.off = off, .len = tlen, .present = true};
+    if (font_tag_is(rec, "head")) head = t;
+    else if (font_tag_is(rec, "hhea")) hhea = t;
+    else if (font_tag_is(rec, "hmtx")) hmtx = t;
+    else if (font_tag_is(rec, "cmap")) cmap = t;
+    else if (font_tag_is(rec, "maxp")) maxp = t;
+    else if (font_tag_is(rec, "glyf")) glyf = t;
+    else if (font_tag_is(rec, "loca")) loca = t;
+    else if (font_tag_is(rec, "CFF ")) cff = t;
+    else if (font_tag_is(rec, "name")) name = t;
+  }
+
+  if (!head.present || head.len < 54 || !hhea.present || hhea.len < 36 ||
+      !hmtx.present || !cmap.present || !maxp.present || maxp.len < 6 ||
+      !name.present)
+    return false;
+  uint16_t num_hmetrics = font_u16(data + hhea.off + 34);
+  if (num_hmetrics == 0 || (uint32_t)num_hmetrics * 4u > hmtx.len)
+    return false;
+  uint16_t num_glyphs = font_u16(data + maxp.off + 4);
+  if (num_glyphs == 0) return false;
+  uint16_t loc_format = font_u16(data + head.off + 50);
+  if (loc_format > 1) return false;
+
+  if (cmap.len < 4) return false;
+  const unsigned char *cmap_data = data + cmap.off;
+  if (font_u16(cmap_data) != 0) return false;
+  uint16_t cmap_tables = font_u16(cmap_data + 2);
+  if (cmap_tables == 0 || (uint32_t)4 + (uint32_t)cmap_tables * 8 > cmap.len)
+    return false;
+  for (uint16_t i = 0; i < cmap_tables; i++) {
+    uint32_t sub = font_u32(cmap_data + 4 + 8 * i + 4);
+    if (!valid_cmap_subtable(cmap_data, cmap.len, sub)) return false;
+  }
+  if (!valid_name_table(data, name)) return false;
+
+  if (glyf.present) {
+    if (!loca.present) return false;
+    uint32_t entry = loc_format ? 4u : 2u;
+    if ((uint64_t)(num_glyphs + 1u) * entry > loca.len) return false;
+    uint32_t prev = 0;
+    for (uint32_t i = 0; i <= num_glyphs; i++) {
+      uint32_t off = loc_format
+                         ? font_u32(data + loca.off + i * 4)
+                         : (uint32_t)font_u16(data + loca.off + i * 2) * 2u;
+      if (off < prev || off > glyf.len) return false;
+      prev = off;
+    }
+  } else if (!cff.present || cff.len < 4) {
     return false;
   }
+  *out_offset = (int)base;
+  return true;
+}
+
+static bool init_font_face(FontInfo *fi, unsigned char *data, size_t len) {
+  fi->valid = false;
+  int offset = 0;
+  if (!validate_font_data(data, len, &offset)) return false;
+  if (!stbtt_InitFont(&fi->info, data, offset)) return false;
   fi->valid = true;
   return true;
 }

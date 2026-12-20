@@ -10,7 +10,7 @@
 | PTY/process lifecycle | Validated by tests + tmux/nvim | Unverified | ConPTY code unverified |
 | Font discovery | Validated (JetBrainsMono Nerd Font Mono) | Expected (JetBrains paths in `/usr/share/fonts`); unverified | Expected (JetBrains in `C:\Windows\Fonts`); unverified |
 | Input/clipboard/mouse | Encoders/clipboard tested; real GUI smoke validated | Unverified | Unverified |
-| Automated tests | `ctest` 7/7 passing | Not run | Not run |
+| Automated tests | `ctest` 8/8 passing | Not run | Not run |
 | tmux/Neovim compatibility | Validated (`tmux 3.8`, `Neovim 0.12.6`) | Not run | Not run |
 
 ## macOS (validated)
@@ -28,6 +28,8 @@ Validated:
 - Configure/build Release and Debug.
 - `ctest` all tests including real tmux panes/resize/navigation and Neovim
   edit/save inside tmux.
+- `ctest` under AddressSanitizer + UndefinedBehaviorSanitizer and under
+  ThreadSanitizer (Debug builds) with all tests passing.
 - Renderer pixel readback on the dummy SDL driver and on the real macOS display
   driver (`TERMO_TEST_REAL_DISPLAY=1`).
 - Running the actual Release binary against the Cocoa display (shell command
