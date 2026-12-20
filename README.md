@@ -1,5 +1,7 @@
 # termo
 
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A small, event-driven terminal emulator written in C11. It uses
 [libghostty-vt](https://lib.ghostty.org/vt/) for VT parsing and terminal state,
 SDL3 for windowing and rendering, and a vendored copy of
@@ -7,6 +9,19 @@ SDL3 for windowing and rendering, and a vendored copy of
 
 The design goals, in order: correct terminal behavior, low memory use, near-zero
 idle CPU, fast startup, minimal dependencies, and a small maintainable codebase.
+
+## Table of contents
+
+- [Status](#status)
+- [Dependencies](#dependencies)
+- [Quick start](#quick-start)
+- [CLI options](#cli-options)
+- [Configuration](#configuration)
+- [Keys and mouse](#keys-and-mouse)
+- [Documentation](#documentation)
+- [Testing](#testing)
+- [Known limitations](#known-limitations)
+- [License](#license)
 
 ## Status
 
@@ -59,7 +74,7 @@ libghostty-vt 1.1.0, Segoe UI Emoji (system), and JetBrainsMono Nerd Font Mono,
 then pass the CMake install prefixes via `-DCMAKE_PREFIX_PATH`. The Windows
 layer is currently unverified; see [docs/PLATFORM.md](docs/PLATFORM.md).
 
-## Build and run
+## Quick start
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -77,11 +92,22 @@ double-clicking the title bar:
 ```sh
 open build/termo.app          # or double-click build/termo.app in Finder
 # install into /Applications (or another prefix):
-cmake --install build-release --prefix /Applications
+cmake --install build --prefix /Applications
 # or simply drag/copy:
-ditto build-release/termo.app /Applications/termo.app
+ditto build/termo.app /Applications/termo.app
 # command-line executable inside the bundle:
 ./build/termo.app/Contents/MacOS/termo
+```
+
+Expected result: a terminal window running your login shell (or tmux,
+depending on `startup`). Check the installed version:
+
+```sh
+./build/termo.app/Contents/MacOS/termo --version
+```
+
+```text
+termo 0.1.0
 ```
 
 Linux/Windows builds produce `build/termo`.
@@ -96,10 +122,10 @@ Run a specific command instead of a login shell:
 ./build/termo -- /bin/sh -c "printf 'hello\n'"
 ```
 
-CLI options:
+### CLI options
 
-```
---config PATH       Config file (default: ~/.config/termo/config)
+```text
+--config PATH       Config file (default: $XDG_CONFIG_HOME/termo/config or ~/.config/termo/config)
 --theme THEME       dark or light
 --font-family NAME  Monospace font family
 --font-path PATH    Explicit regular font file
@@ -114,7 +140,10 @@ CLI options:
 ## Configuration
 
 The config file is a small `key = value` file (comments start with `#`).
-Unknown keys and malformed values are errors. Missing file is fine.
+Unknown keys and malformed values are errors. Missing file is fine. Its
+default path is `$XDG_CONFIG_HOME/termo/config` when `XDG_CONFIG_HOME` is set,
+otherwise `~/.config/termo/config` (`%USERPROFILE%\.config\termo\config` on
+Windows). `TERMO_EMOJI_FONT` overrides the color-emoji font file path.
 
 ```ini
 font_family = JetBrainsMono Nerd Font Mono
@@ -212,3 +241,7 @@ only; no runtime config reload; OSC 52 clipboard reads/writes are performed
 without a permission prompt; plain URL detection recognizes http(s)/www URLs
 (not arbitrary schemes); Linux and Windows layers are implemented but
 unverified in this environment.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
