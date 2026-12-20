@@ -408,12 +408,28 @@ static const stbtt_fontinfo *style_info(const TermoFont *font,
   return &infos[style].info;
 }
 
+/* JetBrains Mono (all variants, including Nerd Font) omits the dashed arrows
+ * U+21E0-U+21E3 used by Powerlevel10k's git status. Fall back to the matching
+ * solid arrow glyph U+2190-U+2193 that JetBrains Mono does include. */
+static uint32_t missing_arrow_fallback(uint32_t cp) {
+  switch (cp) {
+    case 0x21E0: return 0x2190; /* ⇠ -> ← */
+    case 0x21E1: return 0x2191; /* ⇡ -> ↑ */
+    case 0x21E2: return 0x2192; /* ⇢ -> → */
+    case 0x21E3: return 0x2193; /* ⇣ -> ↓ */
+    default: return cp;
+  }
+}
+
 bool termo_font_has_glyph(const TermoFont *font, TermoFontStyle style,
                           uint32_t codepoint) {
   const stbtt_fontinfo *info = style_info(font, style);
   if (!info) return false;
   if (codepoint > 0x10FFFF) return false;
-  return stbtt_FindGlyphIndex(info, (int)codepoint) != 0;
+  if (stbtt_FindGlyphIndex(info, (int)codepoint) != 0) return true;
+  uint32_t fallback = missing_arrow_fallback(codepoint);
+  return fallback != codepoint &&
+         stbtt_FindGlyphIndex(info, (int)fallback) != 0;
 }
 
 bool termo_font_rasterize(const TermoFont *font, TermoFontStyle style,
@@ -421,7 +437,10 @@ bool termo_font_rasterize(const TermoFont *font, TermoFontStyle style,
   memset(out, 0, sizeof(*out));
   const stbtt_fontinfo *info = style_info(font, style);
   if (!info || codepoint > 0x10FFFF) return false;
-  if (stbtt_FindGlyphIndex(info, (int)codepoint) == 0) return false;
+  if (stbtt_FindGlyphIndex(info, (int)codepoint) == 0) {
+    codepoint = missing_arrow_fallback(codepoint);
+    if (stbtt_FindGlyphIndex(info, (int)codepoint) == 0) return false;
+  }
 
   /* Empty glyphs such as U+0020 (space) have zero-size boxes. Treat them as
    * successfully rasterized blanks instead of falling back to U+FFFD. */

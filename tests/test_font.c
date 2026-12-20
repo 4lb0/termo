@@ -34,6 +34,16 @@ int main(void) {
     CHECK(termo_font_has_glyph(&font, TERMO_FONT_REGULAR, 0xE0A0));
     CHECK(termo_font_has_glyph(&font, TERMO_FONT_REGULAR, 0xE0B0));
   }
+  /* Powerlevel10k git-status arrows are missing from JetBrains Mono; they map
+   * to the matching solid arrows. */
+  for (uint32_t cp = 0x21E0; cp <= 0x21E3; cp++) {
+    CHECK(termo_font_has_glyph(&font, TERMO_FONT_REGULAR, cp));
+    TermoGlyphBitmap arrow;
+    CHECK(termo_font_rasterize(&font, TERMO_FONT_REGULAR, cp, &arrow));
+    CHECK(arrow.width > 0 && arrow.height > 0);
+    CHECK(arrow.bitmap != NULL);
+    termo_glyph_bitmap_free(&arrow);
+  }
   int cw1 = font.cell_width;
   TermoGlyphBitmap bm;
   CHECK(termo_font_rasterize(&font, TERMO_FONT_REGULAR, 'M', &bm));
