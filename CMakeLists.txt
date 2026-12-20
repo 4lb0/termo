@@ -63,6 +63,10 @@ if(APPLE)
     src/renderer.c
     ${TERMO_PLATFORM_SOURCES}
   )
+  set(TERMO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/AppIcon.icns")
+  target_sources(termo PRIVATE "${TERMO_ICON}")
+  set_source_files_properties("${TERMO_ICON}" PROPERTIES
+    MACOSX_PACKAGE_LOCATION "Resources")
   set_target_properties(termo PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Info.plist.in"
     MACOSX_BUNDLE_BUNDLE_NAME "termo"
@@ -70,6 +74,7 @@ if(APPLE)
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     MACOSX_BUNDLE_COPYRIGHT "MIT License"
+    MACOSX_BUNDLE_ICON_FILE "AppIcon.icns"
   )
 else()
   add_executable(termo

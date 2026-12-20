@@ -131,6 +131,9 @@ colors, cursor state, row selection ranges, cells, styles, and graphemes from
   characters are cached as empty glyphs and draw nothing (a space is never a
   missing glyph). Real missing glyphs try U+FFFD and otherwise draw a thin
   frame so missing characters are visible instead of silently dropped.
+  Combining marks in a grapheme cluster are positioned relative to the pen
+  after the base cell so decomposed accents (`e` + U+0301) stay inside their
+  cell instead of drifting into the previous one.
 
 Only JetBrains Mono fonts are accepted. Font discovery searches common font
 directories for the configured JetBrains family and JetBrains Mono/NL/Nerd Font

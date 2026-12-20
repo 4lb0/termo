@@ -362,8 +362,12 @@ static void draw_cell(Renderer *r, GhosttyRenderStateRowCells cells,
     for (size_t i = 0; i < cp_len; i++) {
       if (cps[i] == 0) continue;
       GlyphEntry g;
+      /* Combining marks in a grapheme are positioned relative to the pen after
+       * the base cell. Without this shift, negative xoff puts accents in the
+       * previous cell (decomposed é/ú from macOS/tmux). */
+      float gx = i == 0 ? x : x + (float)cell_w;
       if (glyph_get(r, fs, cps[i], &g)) {
-        draw_glyph(r, &g, x, baseline, fg_sdl, last_fg);
+        draw_glyph(r, &g, gx, baseline, fg_sdl, last_fg);
       } else if (i == 0) {
         SDL_Color box = fg_sdl;
         box.a = 160;

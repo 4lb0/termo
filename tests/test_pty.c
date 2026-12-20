@@ -76,6 +76,17 @@ int main(void) {
   run_command(cmd4, "xterm-256color", 0, 0, out, sizeof(out), &code);
   CHECK(strstr(out, "xterm-256color:truecolor") != NULL);
 
+  /* A minimal GUI environment must still get a UTF-8 locale (tmux needs it). */
+  unsetenv("LC_ALL");
+  unsetenv("LC_CTYPE");
+  unsetenv("LANG");
+  out[0] = '\0';
+  const char *cmd_locale[] = {
+      "/bin/sh", "-c",
+      "printf '%s|%s' \"${LC_CTYPE}\" \"${LANG}\"; exit 0", NULL};
+  run_command(cmd_locale, "xterm-256color", 0, 0, out, sizeof(out), &code);
+  CHECK(strstr(out, "UTF-8") != NULL);
+
   /* Interactive write/read through the PTY. */
   TermoPty *pty = NULL;
   char err[256];

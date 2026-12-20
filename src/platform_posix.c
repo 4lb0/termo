@@ -68,7 +68,14 @@ TermoPty *termo_pty_spawn(const char *const argv[], const char *term, int cols,
   }
 
   /* A GUI app launched from Finder may have a minimal environment. Fill in
-   * the login fields the child shell expects before forking. */
+   * the login fields and a UTF-8 locale the child shell/tmux expects. Without
+   * a UTF-8 LC_CTYPE/LANG, tmux runs in C locale and replaces accented and
+   * box/block characters with underscores. */
+#ifdef __APPLE__
+  const char *utf8_locale = "en_US.UTF-8";
+#else
+  const char *utf8_locale = "C.UTF-8";
+#endif
   struct passwd *pw = getpwuid(getuid());
   if (pw) {
     if ((!getenv("HOME") || !getenv("HOME")[0]) && pw->pw_dir && pw->pw_dir[0])
@@ -82,6 +89,17 @@ TermoPty *termo_pty_spawn(const char *const argv[], const char *term, int cols,
     if ((!getenv("SHELL") || !getenv("SHELL")[0]) && pw->pw_shell &&
         pw->pw_shell[0])
       setenv("SHELL", pw->pw_shell, 1);
+  }
+  const char *lc_all = getenv("LC_ALL");
+  if (!lc_all || !lc_all[0]) {
+    const char *lc_ctype = getenv("LC_CTYPE");
+    if (!lc_ctype || !lc_ctype[0] || strcmp(lc_ctype, "C") == 0 ||
+        strcmp(lc_ctype, "POSIX") == 0)
+      setenv("LC_CTYPE", utf8_locale, 1);
+    const char *lang = getenv("LANG");
+    if (!lang || !lang[0] || strcmp(lang, "C") == 0 ||
+        strcmp(lang, "POSIX") == 0)
+      setenv("LANG", utf8_locale, 1);
   }
 
   TermoPty *pty = calloc(1, sizeof(*pty));

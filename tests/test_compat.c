@@ -72,6 +72,29 @@ static void kill_tmux_server(void) {
   if (pid > 0) waitpid(pid, NULL, 0);
 }
 
+static size_t append_utf8(char *out, size_t cap, size_t n, uint32_t cp) {
+  if (cp < 0x80) {
+    if (n + 1 < cap) out[n++] = (char)cp;
+  } else if (cp < 0x800) {
+    if (n + 2 < cap) {
+      out[n++] = (char)(0xc0 | (cp >> 6));
+      out[n++] = (char)(0x80 | (cp & 0x3f));
+    }
+  } else if (cp < 0x10000) {
+    if (n + 3 < cap) {
+      out[n++] = (char)(0xe0 | (cp >> 12));
+      out[n++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+      out[n++] = (char)(0x80 | (cp & 0x3f));
+    }
+  } else if (n + 4 < cap) {
+    out[n++] = (char)(0xf0 | (cp >> 18));
+    out[n++] = (char)(0x80 | ((cp >> 12) & 0x3f));
+    out[n++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+    out[n++] = (char)(0x80 | (cp & 0x3f));
+  }
+  return n;
+}
+
 static bool screen_contains(Term *t, const char *needle) {
   term_update_render(t);
   GhosttyRenderState state = term_render_state(t);
@@ -99,10 +122,10 @@ static bool screen_contains(Term *t, const char *needle) {
       if (ghostty_render_state_row_cells_get(
               cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
               &gb) == GHOSTTY_SUCCESS &&
-          gb.len > 0 && cp[0] >= 0x20 && cp[0] < 0x7f) {
-        line[n++] = (char)cp[0];
+          gb.len > 0 && cp[0] >= 0x20) {
+        n = append_utf8(line, sizeof(line), n, cp[0]);
       } else {
-        line[n++] = ' ';
+        if (n + 1 < sizeof(line)) line[n++] = ' ';
       }
     }
     line[n] = '\0';
@@ -159,6 +182,11 @@ int main(void) {
     return 77;
   }
 
+  /* Simulate a minimal GUI launch (Finder) with no locale variables. */
+  unsetenv("LC_ALL");
+  unsetenv("LC_CTYPE");
+  unsetenv("LANG");
+
   snprintf(g_tmux_socket, sizeof(g_tmux_socket), "termo-compat-%ld",
            (long)getpid());
   atexit(kill_tmux_server);
@@ -197,10 +225,11 @@ int main(void) {
   /* Give tmux a moment to draw its initial screen. */
   pump_until(t, compat.pty, NULL, 700);
 
-  /* Start a shell and run a command inside tmux. */
-  send_text(t, "printf 'TMUX_HELLO\\n'");
+  /* Start a shell and run a command inside tmux. Include accents to verify
+   * the UTF-8 locale inherited by tmux when launched from Finder. */
+  send_text(t, "printf 'TMUX_HELLO é ú\\n'");
   send_enter(t);
-  CHECK(pump_until(t, compat.pty, "TMUX_HELLO", 5000));
+  CHECK(pump_until(t, compat.pty, "TMUX_HELLO é ú", 5000));
 
   /* Split into panes and verify output from the second pane. */
   send_text(t, "tmux split-window -h \"sh -c 'echo PANEB; sleep 60'\"");

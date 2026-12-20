@@ -122,6 +122,34 @@ int main(void) {
   SDL_DestroySurface(shot);
   CHECK(non_bg == 0);
 
+  /* Decomposed accent at column 1 must stay in column 1, not leak into the
+   * blank column 0 to its left. */
+  term_write(term, (const uint8_t *)"\x1b[2J\x1b[H" " e\xcc\x81", 11);
+  dirty = term_update_render(term);
+  renderer_invalidate(r);
+  CHECK(renderer_draw(r, term_render_state(term), dirty, (uint16_t)cols,
+                      (uint16_t)rows));
+  term_render_clean(term);
+  shot = NULL;
+  CHECK(renderer_readback(r, &shot));
+  int base_non_bg = 0;
+  int prev_non_bg = 0;
+  for (int y = 0; y < shot->h; y++) {
+    for (int x = 0; x < 2 * cw && x < shot->w; x++) {
+      uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
+      if (!SDL_ReadSurfacePixel(shot, x, y, &pr, &pg, &pb, &pa)) continue;
+      if (pr != 0x0d || pg != 0x11 || pb != 0x17) {
+        if (x < cw)
+          prev_non_bg++;
+        else
+          base_non_bg++;
+      }
+    }
+  }
+  SDL_DestroySurface(shot);
+  CHECK(base_non_bg > 0);
+  CHECK(prev_non_bg == 0);
+
   renderer_free(r);
   term_free(term);
   SDL_DestroyRenderer(sdl);

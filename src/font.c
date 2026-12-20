@@ -350,7 +350,9 @@ bool termo_font_load(TermoFont *font, const TermoConfig *config,
   stbtt_fontinfo *reg = &infos[TERMO_FONT_REGULAR].info;
   int asc = 0, desc = 0, gap = 0;
   stbtt_GetFontVMetrics(reg, &asc, &desc, &gap);
-  font->scale = stbtt_ScaleForPixelHeight(reg, font->pixel_size);
+  /* Map the font's em square to the requested point size in pixels, matching
+   * normal font-size semantics (JetBrains Mono's line metrics are 1.32em). */
+  font->scale = stbtt_ScaleForMappingEmToPixels(reg, font->pixel_size);
   font->ascent = (int)ceilf(asc * font->scale);
   font->descent = (int)floorf(desc * font->scale);
   font->line_gap = (int)ceilf(gap * font->scale);

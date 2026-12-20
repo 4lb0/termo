@@ -64,7 +64,8 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-macOS builds a standalone `termo.app` bundle:
+macOS builds a standalone `termo.app` bundle with its icon from
+`assets/AppIcon.icns` (source: `assets/logo.svg`):
 
 ```sh
 open build/termo.app          # or double-click build/termo.app in Finder

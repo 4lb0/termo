@@ -36,8 +36,13 @@ Validated:
   (Zig 0.17.1) and linking via the installed CMake package.
 
 Packaging notes: CMake builds a standalone `termo.app` bundle
-(`Contents/Info.plist` + `Contents/MacOS/termo`) so launching from Finder or
-`open` runs a normal Cocoa app instead of opening the binary in Terminal/iTerm.
+(`Contents/Info.plist`, `Contents/MacOS/termo`, and
+`Contents/Resources/AppIcon.icns` generated from `assets/logo.svg`) so launching
+from Finder or `open` runs a normal Cocoa app instead of opening the binary in
+Terminal/iTerm. When started with a minimal Finder environment, the POSIX spawn
+layer fills in `HOME`, `USER`, `LOGNAME`, `SHELL`, and a UTF-8 locale
+(`LC_CTYPE`/`LANG`) so shells and tmux do not fall back to the C locale and
+mangle accented, box-drawing, or block characters.
 The bundle still links SDL3 and `libghostty-vt.1.dylib` dynamically from their
 install prefixes; dylib relocation, signing/notarization, and an installer are
 not automated. A minimal ad-hoc distribution set (executable + the two dylibs)
