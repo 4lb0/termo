@@ -2,7 +2,9 @@
   <!-- Rounded macOS-style icon tile -->
   <rect x="16" y="16" width="480" height="480" rx="112" fill="#f3f4f6" stroke="#d5d7dc" stroke-width="6" />
 
-  <g transform="translate(256 256) scale(0.72) translate(-256 -256)">
+  <!-- Optically center the thermos (nudge right to balance the handle and up
+       to balance the heavier base) -->
+  <g transform="translate(256 256) scale(0.72) translate(-226 -274)">
     <!-- Solid black inner body -->
     <rect x="137" y="184" width="159" height="219" fill="#000000" />
 

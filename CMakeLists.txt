@@ -101,6 +101,16 @@ target_compile_options(termo PRIVATE ${TERMO_WARNINGS})
 
 if(APPLE)
   install(TARGETS termo BUNDLE DESTINATION ".")
+  # CMake strips build rpaths from the installed executable, which invalidates
+  # the ad-hoc signature made at build time. Re-sign the installed bundle.
+  install(CODE [[
+    execute_process(
+      COMMAND /usr/bin/codesign --force --sign - "${CMAKE_INSTALL_PREFIX}/termo.app"
+      RESULT_VARIABLE _termo_codesign_result)
+    if(NOT _termo_codesign_result EQUAL 0)
+      message(FATAL_ERROR "codesign failed for installed termo.app")
+    endif()
+  ]])
 else()
   install(TARGETS termo RUNTIME DESTINATION bin)
 endif()
