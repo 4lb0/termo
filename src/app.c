@@ -936,9 +936,14 @@ int termo_app_run(const TermoConfig *config, const char *const command_argv[],
   sdl_inited = true;
   app.wake_type = SDL_RegisterEvents(1);
   if (!app.wake_type) app.wake_type = SDL_EVENT_USER;
-  app.window = SDL_CreateWindow(TERMO_NAME, 900, 600,
-                                SDL_WINDOW_RESIZABLE |
-                                    SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  SDL_WindowFlags window_flags =
+      SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifdef __APPLE__
+  /* Open zoomed to the usable desktop (menu bar/dock visible), matching a
+   * double-click on the title bar. */
+  window_flags |= SDL_WINDOW_MAXIMIZED;
+#endif
+  app.window = SDL_CreateWindow(TERMO_NAME, 900, 600, window_flags);
   if (!app.window) {
     snprintf(err, err_cap, "SDL_CreateWindow: %s", SDL_GetError());
     goto cleanup;

@@ -69,8 +69,10 @@ ctest --test-dir build --output-on-failure
 
 macOS builds a standalone `termo.app` bundle with its icon from
 `assets/AppIcon.icns` (source: `assets/logo.svg`) and bundled SDL3 /
-libghostty-vt dylibs in `Contents/Frameworks`, ad-hoc signed so it can be moved
-to `Applications` or another Mac:
+libghostty-vt / FreeType dylibs in `Contents/Frameworks`, ad-hoc signed so it
+can be moved to `Applications` or another Mac. On macOS the window opens
+maximized to the usable desktop (menu bar and dock visible), like zooming by
+double-clicking the title bar:
 
 ```sh
 open build/termo.app          # or double-click build/termo.app in Finder
