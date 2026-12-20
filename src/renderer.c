@@ -60,9 +60,9 @@ static void set_sel_color(Renderer *r, TermoTheme theme) {
     r->sel_g = 0xd7;
     r->sel_b = 0xff;
   } else {
-    r->sel_r = 0x26;
-    r->sel_g = 0x4f;
-    r->sel_b = 0x78;
+    r->sel_r = 0x44;
+    r->sel_g = 0x47;
+    r->sel_b = 0x5a;
   }
 }
 

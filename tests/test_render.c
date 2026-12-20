@@ -90,7 +90,7 @@ int main(void) {
     for (int x = 0; x < shot->w; x++) {
       uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
       if (!SDL_ReadSurfacePixel(shot, x, y, &pr, &pg, &pb, &pa)) continue;
-      if (pr != 0x0d || pg != 0x11 || pb != 0x17) text_pixels++;
+      if (pr != 0x28 || pg != 0x2a || pb != 0x36) text_pixels++;
       if (pr > 180 && pg < 130 && pb < 130) red_pixels++;
     }
   }
@@ -99,7 +99,7 @@ int main(void) {
   uint8_t br = 0, bg = 0, bb = 0, ba = 0;
   CHECK(SDL_ReadSurfacePixel(shot, shot->w - 1, shot->h - 1, &br, &bg, &bb,
                              &ba));
-  CHECK(br == 0x0d && bg == 0x11 && bb == 0x17);
+  CHECK(br == 0x28 && bg == 0x2a && bb == 0x36);
   SDL_DestroySurface(shot);
 
   /* Four spaces must render as four blank cells, not replacement glyphs. */
@@ -116,7 +116,7 @@ int main(void) {
     for (int x = 0; x < shot->w; x++) {
       uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
       if (!SDL_ReadSurfacePixel(shot, x, y, &pr, &pg, &pb, &pa)) continue;
-      if (pr != 0x0d || pg != 0x11 || pb != 0x17) non_bg++;
+      if (pr != 0x28 || pg != 0x2a || pb != 0x36) non_bg++;
     }
   }
   SDL_DestroySurface(shot);
@@ -138,7 +138,7 @@ int main(void) {
     for (int x = 0; x < 2 * cw && x < shot->w; x++) {
       uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
       if (!SDL_ReadSurfacePixel(shot, x, y, &pr, &pg, &pb, &pa)) continue;
-      if (pr != 0x0d || pg != 0x11 || pb != 0x17) {
+      if (pr != 0x28 || pg != 0x2a || pb != 0x36) {
         if (x < cw)
           prev_non_bg++;
         else

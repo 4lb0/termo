@@ -119,7 +119,7 @@ Unknown keys and malformed values are errors. Missing file is fine.
 ```ini
 font_family = JetBrainsMono Nerd Font Mono
 font_size = 15
-theme = dark              # dark | light
+theme = dark              # dark (Dracula palette) | light
 # font_path = /path/to/JetBrainsMonoNerdFontMono-Regular.ttf
 scrollback_lines = 10000  # 0 = unlimited
 scrollback_bytes = 10485760 # 0 = disable scrollback

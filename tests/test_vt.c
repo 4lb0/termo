@@ -245,10 +245,10 @@ int main(void) {
   GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
   CHECK(ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS,
                                  &colors) == GHOSTTY_SUCCESS);
-  CHECK(colors.background.r == 0x0d && colors.background.g == 0x11 &&
-        colors.background.b == 0x17);
-  CHECK(colors.foreground.r == 0xc9 && colors.foreground.g == 0xd1 &&
-        colors.foreground.b == 0xd9);
+  CHECK(colors.background.r == 0x28 && colors.background.g == 0x2a &&
+        colors.background.b == 0x36);
+  CHECK(colors.foreground.r == 0xf8 && colors.foreground.g == 0xf8 &&
+        colors.foreground.b == 0xf2);
 
   /* Fragmented input: write one byte at a time. */
   const char *hello = "Hello";
