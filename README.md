@@ -245,14 +245,23 @@ Text remains JetBrains Mono. Complex emoji sequences are not shaped yet.
 - `compat`: real `tmux` session with panes, resize propagation, prefix+arrow
   pane navigation, and editing/saving a file with `nvim` inside tmux. Skips
   with exit code 77 when `tmux` or `nvim` is unavailable.
+- `tmux`: real tmux 3.8a workload coverage for sessions/windows, detach and
+  reattach, nested splits, layouts, repeated resize and mouse pane selection,
+  rounded/fixed/percentage popups and bindings, popup input routing and
+  underlying-screen/cursor restoration, nested tmux and Neovim popups,
+  display-menu/command-prompt/choose-tree, extended-key csi-u encoding, and
+  multiple Neovim instances with scrolling, completion, floating windows,
+  editing and resize. Skips when `tmux` is unavailable; Neovim subtests run
+  when `nvim` is available.
 - `app_smoke`: launches the actual `termo` executable under SDL's dummy video
   driver and runs a shell command to completion.
 - `cli`: exercises `--help`, `--version`, invalid/missing CLI options,
   config-file failures, CLI overrides, missing/empty config files, and startup
   failure cleanup through the real executable under the dummy video driver.
 
-The optional `termo_bench` target (`-DTERMO_BUILD_BENCHMARKS=ON`) runs the
-in-process rendering and VT-parse microbenchmarks used in
+The optional `termo_bench` and `termo_tmux_bench` targets
+(`-DTERMO_BUILD_BENCHMARKS=ON`) run the in-process rendering/VT-parse and
+real-world tmux latency/frame/CPU workloads used in
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Known limitations

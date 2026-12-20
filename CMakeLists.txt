@@ -121,6 +121,13 @@ if(TERMO_BUILD_BENCHMARKS)
   target_include_directories(termo_bench PRIVATE src third_party)
   target_link_libraries(termo_bench PRIVATE termo_core SDL3::SDL3)
   target_compile_options(termo_bench PRIVATE ${TERMO_WARNINGS})
+  if(UNIX)
+    add_executable(termo_tmux_bench bench/tmux_bench.c src/renderer.c
+                   ${TERMO_PLATFORM_SOURCES})
+    target_include_directories(termo_tmux_bench PRIVATE src third_party)
+    target_link_libraries(termo_tmux_bench PRIVATE termo_core SDL3::SDL3)
+    target_compile_options(termo_tmux_bench PRIVATE ${TERMO_WARNINGS})
+  endif()
 endif()
 
 if(BUILD_TESTING)
@@ -165,6 +172,12 @@ if(BUILD_TESTING)
     target_compile_options(test_compat PRIVATE ${TERMO_WARNINGS})
     add_test(NAME compat COMMAND test_compat)
     set_tests_properties(compat PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 40)
+
+    add_executable(test_tmux tests/test_tmux.c ${TERMO_PLATFORM_SOURCES})
+    target_link_libraries(test_tmux PRIVATE termo_core)
+    target_compile_options(test_tmux PRIVATE ${TERMO_WARNINGS})
+    add_test(NAME tmux COMMAND test_tmux)
+    set_tests_properties(tmux PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 
     add_test(NAME app_smoke
       COMMAND ${CMAKE_COMMAND} -E env

@@ -10,8 +10,8 @@
 | PTY/process lifecycle | Validated by tests + tmux/nvim | Unverified | ConPTY code unverified |
 | Font discovery | Validated (JetBrainsMono Nerd Font Mono) | Expected (JetBrains paths in `/usr/share/fonts`); unverified | Expected (JetBrains in `C:\Windows\Fonts`); unverified |
 | Input/clipboard/mouse | Encoders/clipboard tested; real GUI smoke validated | Unverified | Unverified |
-| Automated tests | `ctest` 8/8 passing | Not run | Not run |
-| tmux/Neovim compatibility | Validated (`tmux 3.8`, `Neovim 0.12.6`) | Not run | Not run |
+| Automated tests | `ctest` 9/9 passing | Not run | Not run |
+| tmux/Neovim compatibility | Validated (`tmux 3.8a`, `Neovim 0.13.0`) | Not run | Not run |
 
 ## macOS (validated)
 
@@ -21,17 +21,20 @@ Environment used for validation:
 - SDL3 3.4.22 (Homebrew)
 - libghostty-vt 1.1.0, built from source with Zig 0.17.1 into `~/.local`
 - CMake 4.5.2, Ninja 1.13.2
-- tmux 3.8, Neovim 0.12.6
+- tmux 3.8a, Neovim 0.13.0
 
 Validated:
 
 - Configure/build Release and Debug.
-- `ctest` all tests including real tmux panes/resize/navigation and Neovim
-  edit/save inside tmux.
+- `ctest` all tests including real tmux windows/sessions/splits/resize/
+  mouse/popups/nested tmux/detach-reattach and multiple Neovim instances with
+  editing, completion, floating windows and resize inside tmux.
 - `ctest` under AddressSanitizer + UndefinedBehaviorSanitizer and under
   ThreadSanitizer (Debug builds) with all tests passing.
 - Renderer pixel readback on the dummy SDL driver and on the real macOS display
   driver (`TERMO_TEST_REAL_DISPLAY=1`).
+- Optional `termo_bench` and `termo_tmux_bench` performance workloads against
+  tmux 3.8a on the dummy software renderer (see `docs/PERFORMANCE.md`).
 - Running the actual Release binary against the Cocoa display (shell command
   run to completion and clean exit).
 - Building and running libghostty-vt from the official 1.1.0 release tarball

@@ -1,11 +1,12 @@
 # Performance measurements
 
-All figures below compare the Phase 1 regression baseline (`3340c3e`) with the
-Phase 2 optimization commit on the same machine. Both builds are Release
-(`-DCMAKE_BUILD_TYPE=Release`, Ninja); measurements are medians of repeated
-runs, not single samples. They are measurements on one machine and one input
-setup, not universal claims. Re-run the commands below on target hardware
-before drawing conclusions.
+All figures below are Release builds (`-DCMAKE_BUILD_TYPE=Release`, Ninja),
+measured on the same machine. Phases 1–2 compare `3340c3e` with `b5ae7ce`;
+Phase 3 compares `b5ae7ce` with the Phase 3 tmux optimization commit.
+Measurements are medians of repeated runs (with p95 where practical), not
+single samples. They are measurements on one machine and one input setup, not
+universal claims. Re-run the commands below on target hardware before drawing
+conclusions.
 
 ## Environment
 
@@ -16,10 +17,15 @@ before drawing conclusions.
 - FreeType 2.15.0
 - JetBrainsMono Nerd Font Mono, 15 pt (Regular loaded at startup;
   Bold/Italic loaded lazily on first use)
+- tmux 3.8a (`~/.tmux.conf`: 97-line Dracula-style status/border/pane config
+  with mouse, extended-keys csi-u, clipboard/cstyle/focus/title/extkeys
+  terminal-features, and rounded `display-popup` bindings)
+- Neovim 0.13.0
 - Rendering microbenchmarks use SDL's dummy video driver and software renderer
   at 1200x800 (171x53 cells, 7x15 px cells) to isolate CPU/rendering from the
-  macOS window server. Startup and idle checks were run with both the dummy
-  driver and the real Cocoa display.
+  macOS window server. The Phase 3 tmux benchmark uses SDL's dummy driver and
+  software renderer at 900x600 (100x28 cells). Startup and idle checks were
+  run with both the dummy driver and the real Cocoa display.
 
 ## Changes by subsystem
 
@@ -149,13 +155,146 @@ Peak RSS under both sustained loads stayed bounded by the configured 10 MiB /
 10,000-line scrollback plus font/atlas/queue working sets and was lower than
 the baseline.
 
+## Phase 3 — Real-world tmux workload
+
+### Inspected tmux environment
+
+The user's `~/.tmux.conf` was inspected read-only and left untouched. It loads
+`tpm`, `tmux-sensible`, `tmux-yank`, `tmux-resurrect`, `tmux-continuum`, and
+`mateinate`; uses a top Dracula-style status line, colored pane borders,
+mouse support, `set-titles`, `allow-passthrough`, `extended-keys on` with
+`extended-keys-format csi-u`, and:
+
+```text
+terminal-features 'xterm*:clipboard:ccolour:cstyle:focus:title:extkeys,
+                   screen*:title,rxvt*:ignorefkeys'
+```
+
+Its popup bindings are `C-Space`/`A` to a rounded `display-popup -E -b rounded
+-w 90% -h 60% -T agents ~/bin/sessions-ls` and `C-Tab` to a rounded
+`display-popup -E -b rounded -w 70% -h 70% -T 'quick jump' ~/bin/tabs-ls`, plus
+`%`/`"` split bindings and clipboard copy bindings. The exact popup commands
+and scripts were exercised in an isolated tmux server; automated tests use a
+temporary representative configuration mirroring these bindings and settings
+so CI does not depend on the user's plugins, scripts, or home directory.
+
+### Terminal capabilities checked against tmux
+
+- Outer client: `TERM=xterm-256color`, `COLORTERM=truecolor`; panes:
+  `TERM=tmux-256color`, `COLORTERM=truecolor` (verified in the integration
+  test). tmux was launched with the same environment the app provides.
+- tmux requests modifyOtherKeys mode 2 (`CSI > 4;2m`) from the outer client.
+  Termo/libghostty-vt encodes extended keys accordingly and tmux's configured
+  `csi-u` format reaches pane applications: Shift+Enter and Ctrl+Enter were
+  verified end-to-end as `CSI 13;2u` and `CSI 13;5u` after a pane app requested
+  extended keys.
+- Truecolor SGR, alternate screen, bracketed paste, SGR mouse, cursor style,
+  focus reporting (when enabled), title, OSC 10/11 color-scheme queries, and
+  OSC 52 clipboard are implemented and tested; no unsupported capability was
+  added to the advertised set.
+- The user's `terminal-features` does not include `sync`, so tmux does not use
+  synchronized output (mode 2026) with this configuration; termo still
+  implements mode 2026 and its own render holds are tested in `test_vt`.
+  `focus-events` is off by default in tmux, so focus reports are covered by
+  unit tests rather than this interactive tmux configuration.
+
+### Phase 3 changes
+
+- **Opaque draw fills bypass software alpha blending.** `renderer.c` caches
+  the current SDL draw blend mode and uses `SDL_BLENDMODE_NONE` for opaque
+  rectangle fills (row/background clears, explicit tmux status/border/pane
+  cell backgrounds, selection, cursor and underline fills), switching to
+  `SDL_BLENDMODE_BLEND` only for translucent fills. In the dummy software
+  renderer this avoids the per-pixel blend path that dominated popup and
+  multi-pane redraws; real display/GPU targets keep the same pixels and
+  semantics.
+- **Negative color-emoji cache.** Failed color glyph lookups (for example
+  text symbols such as `✓` inside Unicode emoji ranges) are cached as misses
+  instead of calling FreeType on every cell/frame. This protects Unicode and
+  Nerd Font-heavy prompts and Neovim output from repeated failed emoji
+  rasterization attempts.
+- A PTY reader batching/double-buffer prototype and a nearest-neighbor emoji
+  scaling change were measured and **not kept**: the queue version gave no
+  latency/frame win at real PTY throughput and increased peak RSS; nearest
+  emoji scaling was faster in an emoji microbenchmark but reduced downscale
+  quality, so linear emoji scaling remains.
+
+### Reproducible workloads
+
+- `tests/test_tmux.c` (CTest `tmux`): real tmux 3.8a in a PTY with the
+  representative config above. Covers session/window creation, renaming and
+  switching; multiple sessions; detach/reattach; horizontal/vertical/nested
+  splits, layouts, repeated resizes, pane navigation, close/recreate, mouse
+  pane selection; popup bindings (`A`, `C-Space`, `C-Tab`, fixed centered
+  `40x8`, interactive shell popup, nested tmux inside popup, Neovim popup,
+  resizing while open, repeated open/close restoration and cursor/background
+  preservation, `display-menu`, `command-prompt`, `choose-tree`); Unicode and
+  truecolor shell output; two Neovim instances, editing, undo, numbering,
+  split/close, buffer switching, insert-mode completion, floating windows,
+  resize, and extended-key encoding.
+- `bench/tmux_bench.c` (`termo_tmux_bench`, optional
+  `-DTERMO_BUILD_BENCHMARKS=ON`): deterministic driver using termo's
+  `Term`+`Renderer` dummy software renderer and tmux. Measures median/p95 of
+  input echo latency (20 characters), rounded popup open latency (20 cycles),
+  split creation latency (5 splits), terminal resize redraw (6 resizes), a
+  3-second four-pane active colored/Unicode output workload (frames, full vs
+  partial redraws, CPU, frame draw p50/p95), and Neovim large-file startup (3
+  starts), scrolling (8 jumps), and floating-window open (5 cycles). It also
+  reports peak RSS after popup cycles and at the end.
+
+### Before/after measurements (Phase 2 `b5ae7ce` vs Phase 3)
+
+Medians of three complete benchmark runs; latency/frame-draw values are
+p50 and p95 of all samples within runs, median across runs:
+
+| Workload | Phase 2 baseline | Phase 3 | Change |
+| --- | ---: | ---: | ---: |
+| Input echo latency, p50 / p95 | 0.675 / 3.926 ms | 0.542 / 3.507 ms | **-19.7% / -10.7%** |
+| Popup open latency, p50 / p95 | 28.944 / 32.519 ms | 28.336 / 31.567 ms | -2.1% / -2.9% |
+| Split create latency, p50 / p95 | 6.058 / 6.292 ms | 3.798 / 4.200 ms | **-37.3% / -33.2%** |
+| Resize redraw latency, p50 / p95 | 1.723 / 1.832 ms | 1.762 / 1.805 ms | noise / -1.5% |
+| Active 4-pane window, CPU in 3 s | 524.0 ms | 283.8 ms | **-45.8%** |
+| Active 4-pane frame draw, p50 / p95 | 0.957 / 9.443 ms | 0.548 / 3.740 ms | **-42.7% / -60.4%** |
+| Active 4-pane frames (3 s) | 125 (0 full, 125 partial) | 125 (0 full, 125 partial) | unchanged |
+| Neovim startup-to-first-render, p50 / p95 | 46.786 / 47.742 ms | 44.903 / 46.556 ms | -4.0% / -2.5% |
+| Neovim scroll/jump latency, p50 / p95 | 3.359 / 4.217 ms | 1.902 / 2.503 ms | **-43.4% / -40.6%** |
+| Neovim floating-window open, p50 / p95 | 3.350 / 4.256 ms | 2.692 / 3.601 ms | **-19.6% / -15.4%** |
+| Emulator peak RSS after 20 popup cycles | 24,704 kB | 23,744 kB | -3.9% |
+| Final emulator peak RSS after all workloads | 28,656 kB | 27,552 kB | -3.9% |
+
+Popup-open latency is dominated by tmux plus the popup command's interpreter
+startup (~20–25 ms); the terminal rendering portion of each popup frame was
+reduced substantially (representative popup redraw frames from temporary
+profiling counters went from ~2.3–4.1 ms to ~0.4–1.0 ms on the software
+renderer). Split creation, colored-pane CPU, Neovim scrolling and floating
+windows all contain TMUX redraws with explicit background fills, so they show
+the largest gains. Neovim startup and resize are dominated by tmux/Neovim/
+process startup or full-window costs and are roughly unchanged.
+
+Supplementary process checks on the actual `termo.app` (dummy driver, `ps`
+CPU/RSS sampling) showed the same pattern: active four-pane colored Unicode
+output used ~590–610 ms CPU over 3 s before vs ~200–210 ms after (-66%) with
+stable RSS (~26.7–27.1 MiB); the scripted multiple-Neovim scroll/edit workload
+used ~110–120 ms vs ~60 ms CPU with stable RSS (~19.0–19.3 MiB).
+
+Phase 3 also improved the Phase 2 synthetic microbenchmarks (`termo_bench`):
+full redraw 1.668→1.606 ms (-3.7%), partial dirty-row redraw 0.223→0.165 ms
+(-26.0%), cursor-only update 0.223→0.165 ms (-26.0%), selection drag
+1.702→1.608 ms (-5.5%). VT parse throughput stayed flat (plain 1,074→1,077
+MiB/s, SGR 220.3→220.0 MiB/s). Startup and idle did not regress: dummy startup
+32.1→31.9 ms, real Cocoa startup 153.0→151.7 ms, startup max RSS 13.75→13.80
+MiB, idle RSS ~13.1–13.3 MiB, and idle CPU remained at the same near-zero
+waiting state.
+
 ## Real-workload validation
 
-- `ctest --test-dir build --output-on-failure`: all 8 tests pass in Release
+- `ctest --test-dir build --output-on-failure`: all 9 tests pass in Release
   and under ASan+UBSan and TSan Debug builds.
-- `ctest -R compat` runs a real `tmux 3.8` session with panes, resize
+- `ctest -R compat` runs a real `tmux 3.8a` session with panes, resize
   propagation, prefix+arrow navigation, and edits/saves a file with
-  `Neovim 0.12.6` inside tmux; all pass unchanged.
+  `Neovim 0.13.0` inside tmux; all pass unchanged.
+- `ctest -R tmux` runs the Phase 3 session/window/split/popup/mouse/extended-key
+  and multi-Neovim integration coverage described above.
 - `TERMO_TEST_REAL_DISPLAY=1 ./build/test_render` passes pixel readback checks
   on the real macOS display driver (text, truecolor, blank spaces, combining
   marks, emoji, cursor, partial updates, selection, underline, resize, scale
@@ -187,9 +326,26 @@ the baseline.
 - Lazy bold/italic loading adds a one-time file read/validation on the first
   use of a non-regular style. That latency was not separately instrumented;
   it is the tradeoff for lower startup/idle memory.
-- Measurements are from one Apple M3 macOS machine. Linux and Windows remain
-  unverified in this environment; long-running (hours) RSS stability and
-  Linux/Windows timing baselines have not been measured.
+- Real-world tmux popup-open latency remains dominated by tmux and the popup
+  command's interpreter startup; terminal frame work is now a fraction. tmux
+  uses no synchronized updates here because the inspected config does not
+  advertise `sync`.
+- tmux redraws still trigger full-frame redraws for selection because
+  libghostty-vt marks the render state globally dirty; per-frame cost is down
+  but full-row/whole-frame selection updates remain.
+- Per-glyph SDL render commands dominate software-rendered active-pane CPU;
+  background/fill blending was the measured hotspot addressed here. Color
+  emoji scaling remains linear for quality.
+- The automated tmux test uses deterministic popup scripts and a
+  representative config; the user's plugin set (tpm/continuum/resurrect/
+  mateinate/yank) and LSP servers were not driven automatically because they
+  have external side effects or are not installed in this environment. The
+  actual `sessions-ls`/`tabs-ls` popup commands were exercised in an isolated
+  tmux server and pass.
+- Measurements are from one Apple M3 macOS machine with tmux 3.8a and
+  Neovim 0.13.0. Linux and Windows remain unverified in this environment;
+  long-running (hours) RSS stability and Linux/Windows timing baselines have
+  not been measured.
 
 ## Reproducing
 
@@ -204,6 +360,10 @@ cmake -S . -B build-bench -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_TESTING=OFF -DTERMO_BUILD_BENCHMARKS=ON
 cmake --build build-bench
 SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software ./build-bench/termo_bench
+# Real-world tmux workload/latency/frame benchmark (UNIX, needs tmux/nvim):
+SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software ./build-bench/termo_tmux_bench
+# Integration regression test:
+ctest --test-dir build-release -R tmux --output-on-failure
 
 # On macOS the executable is inside the bundle; on Linux it is build-release/termo
 TERMO=./build-release/termo.app/Contents/MacOS/termo

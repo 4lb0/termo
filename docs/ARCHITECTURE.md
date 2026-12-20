@@ -127,8 +127,10 @@ colors, cursor state, row selection ranges, cells, styles, and graphemes from
   opaque, so the window backbuffer is not cleared separately before it.
 - **Color emoji:** a separate lazily allocated premultiplied RGBA atlas/cache
   stores simple color emoji rasterized by FreeType from the system emoji font
-  at the cell height. The renderer checks the cell's wide property and draws
-  emoji across 1–2 cells, centered vertically.
+  at the cell height. Failed color-glyph lookups are cached as misses so text
+  symbols in emoji ranges do not retry FreeType every frame. The renderer
+  checks the cell's wide property and draws emoji across 1–2 cells, centered
+  vertically.
 - **Glyph atlas/cache:** an `RGBA32` 1024×1024 alpha-coverage atlas texture is
   allocated lazily on the first non-blank glyph. A fixed open-addressing hash cache (4096 entries)
   keys glyphs by `(codepoint, font style)`. New glyphs are rasterized with
@@ -137,7 +139,10 @@ colors, cursor state, row selection ranges, cells, styles, and graphemes from
   memory indefinitely. Per-cell lookup does no allocation.
 - **Cell data reuse:** row iterator and row-cells handles are created once and
   reused. Base graphemes use a 32-codepoint stack buffer; only a rarer longer
-  grapheme falls back to a temporary heap buffer.
+  grapheme falls back to a temporary heap buffer. Opaque rectangle fills use
+  SDL's no-blend fast path (with the draw blend/color states cached) while
+  translucent fills use blending; this is important for tmux status bars,
+  pane borders, popups and colored TUI backgrounds in the software renderer.
 - **Attributes:** bold/italic select the loaded face; faint blends toward the
   cell background; inverse swaps colors; invisible suppresses glyphs; single,
   double, curly/dotted/dashed underlines are drawn as line variants;
@@ -197,6 +202,11 @@ with `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`.
 
 CTest targets are described in the README. Unit tests link only `termo_core`
 (no SDL) for VT/PTY/font/config; `render` uses SDL's dummy software renderer
-and reads back pixels; `compat` runs real tmux and Neovim processes through the
-same terminal core; `app_smoke` runs the real executable under SDL's dummy
-driver. The complete suite runs in a few seconds.
+and reads back pixels; `compat` and `tmux` run real tmux and Neovim processes
+through the same terminal core (sessions/windows, splits/resize/mouse, popups
+and bindings, nested tmux, multiple Neovim instances, detach/reattach);
+`app_smoke` and `cli` run the real executable under SDL's dummy driver.
+Optional `termo_bench` and `termo_tmux_bench` targets provide reproducible
+performance workloads (`-DTERMO_BUILD_BENCHMARKS=ON`). The complete suite
+includes real tmux/Neovim integration and takes roughly 20 seconds on the
+validated machine.

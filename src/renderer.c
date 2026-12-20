@@ -54,6 +54,8 @@ struct Renderer {
   uint8_t sel_r, sel_g, sel_b;
   SDL_Color last_draw;
   bool has_draw_color;
+  SDL_BlendMode last_blend;
+  bool has_blend;
 };
 
 static void set_sel_color(Renderer *r, TermoTheme theme) {
@@ -299,12 +301,20 @@ static bool color_glyph_get(Renderer *r, uint32_t cp, ColorGlyphEntry *out) {
   ColorGlyphEntry *slot = color_cache_lookup(r, cp, &found);
   if (found) {
     *out = *slot;
-    return true;
+    return slot->w != 0 && slot->h != 0;
   }
   if (!slot) return false;
   TermoColorGlyph cg;
-  if (!termo_font_rasterize_emoji(&r->font, cp, r->font.cell_height, &cg))
+  if (!termo_font_rasterize_emoji(&r->font, cp, r->font.cell_height, &cg)) {
+    /* Remember misses (e.g. text symbols in emoji ranges) so we do not hit
+     * FreeType again for every cell/frame. */
+    ColorGlyphEntry miss;
+    memset(&miss, 0, sizeof(miss));
+    miss.cp = cp;
+    miss.valid = 1;
+    *slot = miss;
     return false;
+  }
   if (cg.width + 2 > COLOR_ATLAS_SIZE || cg.height + 2 > COLOR_ATLAS_SIZE) {
     termo_color_glyph_free(&cg);
     return false;
@@ -451,10 +461,18 @@ static void set_draw_color(Renderer *r, SDL_Color color) {
   r->has_draw_color = true;
 }
 
+static void set_draw_blend(Renderer *r, SDL_BlendMode blend) {
+  if (r->has_blend && r->last_blend == blend) return;
+  SDL_SetRenderDrawBlendMode(r->sdl, blend);
+  r->last_blend = blend;
+  r->has_blend = true;
+}
+
 static void fill_rect(Renderer *r, float x, float y, float w, float h,
                       SDL_Color color) {
   if (w <= 0 || h <= 0) return;
   set_draw_color(r, color);
+  set_draw_blend(r, color.a == 255 ? SDL_BLENDMODE_NONE : SDL_BLENDMODE_BLEND);
   SDL_FRect rect = {.x = x, .y = y, .w = w, .h = h};
   SDL_RenderFillRect(r->sdl, &rect);
 }
@@ -659,7 +677,6 @@ bool renderer_draw(Renderer *r, GhosttyRenderState state,
       colors.cursor_has_value ? colors.cursor : colors.foreground;
 
   if (!SDL_SetRenderTarget(r->sdl, r->screen)) return false;
-  SDL_SetRenderDrawBlendMode(r->sdl, SDL_BLENDMODE_BLEND);
   if (full) {
     set_draw_color(r, bg_sdl);
     SDL_RenderClear(r->sdl);

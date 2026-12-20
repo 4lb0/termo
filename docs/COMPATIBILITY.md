@@ -56,30 +56,64 @@ and handled by libghostty-vt when applications request them.
 
 Automated on macOS arm64 (2026-12-20):
 
-- `tmux 3.8`: start session in a real PTY, run shell command, split into
-  vertical/horizontal panes, verify output from a second pane, resize outer
-  terminal to 120×35 and verify tmux redraws, navigate panes with `prefix`
-  (`Ctrl+b`) + Left arrow, execute a command in the selected pane, then
-  `tmux kill-server` and verify clean PTY EOF/child exit.
-- `Neovim 0.12.6` inside that tmux session: start with a file, enter insert
-  mode, type text, Escape, `:wq`, verify file contents on disk.
+- `tmux 3.8a`: start a session in a real PTY, run shell commands, create and
+  rename multiple windows, switch windows, create a second session and switch
+  sessions, detach and reattach, create horizontal/vertical/nested splits,
+  run different applications simultaneously, change layouts, resize panes
+  repeatedly, navigate panes with `prefix` + arrow, close/recreate panes, and
+  click a pane with mouse reporting. The integration test also verifies
+  extended keys through tmux (`extended-keys on`, `extended-keys-format
+  csi-u`: pane apps receive `CSI 13;2u` / `CSI 13;5u` for Shift/Ctrl+Enter)
+  and the `$TERM=tmux-256color` / `COLORTERM=truecolor` pane environment.
+- Popup workload from the user's tmux configuration (inspected without
+  modification): rounded 90%×60% `display-popup -E -b rounded -T agents`
+  bound to `C-Space`/`A` and the actual `~/bin/sessions-ls` / `~/bin/tabs-ls`
+  commands were exercised in an isolated tmux server; automated tests use
+  deterministic representative popup scripts. Verified popup input routing,
+  autoclose (`-E`), titles/borders/rounded corners, fixed centered geometry,
+  repeated open/close without stale content, restoration of underlying text
+  and cursor, resizing while open and reopening at the new geometry, nested
+  tmux inside a popup, interactive shell popup, Neovim inside a popup,
+  `display-menu`, `command-prompt`, and `choose-tree`.
+- `Neovim 0.13.0` inside tmux: multiple instances in different windows,
+  large Unicode-heavy buffers, line numbers, scroll/jumps, splits, buffer
+  switching, insert/undo, insert-mode completion menu, floating windows,
+  resize while active, and detach/reattach with Neovim running. Existing
+  editing/save/quit coverage remains.
+- The inspected tmux config advertises
+  `xterm*:clipboard:ccolour:cstyle:focus:title:extkeys`; termo implements
+  those outputs/inputs. tmux uses modifyOtherKeys mode 2 on the outer client
+  and maps extended keys to csi-u for panes. The config does not enable
+  `sync` in terminal-features, so tmux does not use mode 2026 synchronized
+  updates with this configuration (termo's own mode 2026 support is unit
+  tested); `focus-events` is left off by default in tmux.
 - VT tests cover fragmented sequences, SGR/truecolor, wide/combining
   characters, alternate screen, cursor, resize, scrollback, key encoding
-  (legacy + Kitty), mouse encoding, focus, bracketed/unsafe paste, title,
-  bell, OSC 52 clipboard write/read, synchronized output, and selection copy.
-- Renderer test verifies actual rendered pixels for background, text, and
-  truecolor (both SDL dummy software renderer in CTest and real macOS display
-  driver when `TERMO_TEST_REAL_DISPLAY=1`).
-- Actual executable smoke test launches a shell command to completion under
+  (legacy + Kitty), modifyOtherKeys, mouse encoding/formats, focus,
+  bracketed/unsafe paste, title, bell, cursor/size/color-scheme queries,
+  OSC 52 clipboard write/read, synchronized output, and selection copy.
+- Config/font/PTY/CLI tests cover malformed/truncated/missing inputs, timeout
+  and wake cancellation, large I/O bursts, resize clamping, startup failure
+  cleanup, and lifecycle cycles.
+- Renderer test verifies actual rendered pixels for background, text,
+  truecolor, blank spaces, emoji, combining marks, cursor shapes, partial
+  updates, selection/underline colors, resize, scale reload and atlas stress
+  (both SDL dummy software renderer in CTest and real macOS display driver
+  when `TERMO_TEST_REAL_DISPLAY=1`).
+- Actual executable smoke/CLI tests launch shell commands to completion under
   SDL's dummy driver, and the Release binary was also launched against the real
   macOS display.
 
 The tmux/Neovim validation drives the real processes through the same
 `Term`/libghostty-vt encoders and PTY platform layer used by the app, not by
 synthetic terminal output. SDL hardware keyboard event delivery itself was not
-injected by an automated harness; it is covered by the input mapping code and
-manual interactive use. Not validated: fish/htop/vttest (not installed in this
-environment), Linux runtime, Windows runtime.
+injected by an automated harness; it is covered by the input mapping code,
+tmux key-path tests, and manual interactive use. The user's tmux plugin set
+(tpm/continuum/resurrect/mateinate/yank) was not automatically driven because
+it has external side effects or optional dependencies; plugins do not change
+the terminal capability protocol tested here. LSP activity was not validated
+(no LSP server configured in this environment). Not validated: fish/htop/
+vttest (not installed), Linux runtime, Windows runtime.
 
 ## Known limitations
 
