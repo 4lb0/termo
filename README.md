@@ -65,10 +65,16 @@ ctest --test-dir build --output-on-failure
 ```
 
 macOS builds a standalone `termo.app` bundle with its icon from
-`assets/AppIcon.icns` (source: `assets/logo.svg`):
+`assets/AppIcon.icns` (source: `assets/logo.svg`) and bundled SDL3 /
+libghostty-vt dylibs in `Contents/Frameworks`, ad-hoc signed so it can be moved
+to `Applications` or another Mac:
 
 ```sh
 open build/termo.app          # or double-click build/termo.app in Finder
+# install into /Applications (or another prefix):
+cmake --install build-release --prefix /Applications
+# or simply drag/copy:
+ditto build-release/termo.app /Applications/termo.app
 # command-line executable inside the bundle:
 ./build/termo.app/Contents/MacOS/termo
 ```

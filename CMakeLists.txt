@@ -76,6 +76,15 @@ if(APPLE)
     MACOSX_BUNDLE_COPYRIGHT "MIT License"
     MACOSX_BUNDLE_ICON_FILE "AppIcon.icns"
   )
+  add_custom_command(TARGET termo POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+      -DAPP=$<TARGET_BUNDLE_DIR:termo>
+      -DEXE=$<TARGET_FILE:termo>
+      -DGHOSTTY_LIB=$<TARGET_FILE:ghostty-vt::ghostty-vt>
+      -DSDL_LIB=$<TARGET_FILE:SDL3::SDL3>
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BundleDeps.cmake"
+    VERBATIM
+  )
 else()
   add_executable(termo
     src/main.c
@@ -87,6 +96,12 @@ endif()
 target_include_directories(termo PRIVATE third_party)
 target_link_libraries(termo PRIVATE termo_core SDL3::SDL3)
 target_compile_options(termo PRIVATE ${TERMO_WARNINGS})
+
+if(APPLE)
+  install(TARGETS termo BUNDLE DESTINATION ".")
+else()
+  install(TARGETS termo RUNTIME DESTINATION bin)
+endif()
 
 if(BUILD_TESTING)
   add_executable(test_config tests/test_config.c src/config.c)
