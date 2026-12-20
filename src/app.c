@@ -55,6 +55,8 @@ typedef struct {
   int hover_row;
   bool hover_link;
   bool mouse_link_click;
+  bool tracking_button_down;
+  GhosttyMouseButton tracking_button;
   bool running;
 } App;
 
@@ -585,6 +587,15 @@ static GhosttyMouseButton mouse_button_from_sdl(Uint8 button) {
   }
 }
 
+static GhosttyMouseButton held_button_from_state(SDL_MouseButtonFlags state) {
+  if (state & SDL_BUTTON_LMASK) return GHOSTTY_MOUSE_BUTTON_LEFT;
+  if (state & SDL_BUTTON_RMASK) return GHOSTTY_MOUSE_BUTTON_RIGHT;
+  if (state & SDL_BUTTON_MMASK) return GHOSTTY_MOUSE_BUTTON_MIDDLE;
+  if (state & SDL_BUTTON_X1MASK) return GHOSTTY_MOUSE_BUTTON_EIGHT;
+  if (state & SDL_BUTTON_X2MASK) return GHOSTTY_MOUSE_BUTTON_NINE;
+  return GHOSTTY_MOUSE_BUTTON_UNKNOWN;
+}
+
 static void app_handle_mouse_button(App *app, const SDL_MouseButtonEvent *ev) {
   float px, py;
   window_to_render(app, ev->x, ev->y, &px, &py);
@@ -647,6 +658,13 @@ static void app_handle_mouse_button(App *app, const SDL_MouseButtonEvent *ev) {
   if (!tracking) return;
   GhosttyMouseButton button = mouse_button_from_sdl(ev->button);
   if (button == GHOSTTY_MOUSE_BUTTON_UNKNOWN) return;
+  if (ev->down) {
+    app->tracking_button_down = true;
+    app->tracking_button = button;
+  } else {
+    app->tracking_button_down = false;
+    app->tracking_button = GHOSTTY_MOUSE_BUTTON_UNKNOWN;
+  }
   TermMouseInput in = {
       .action = ev->down ? GHOSTTY_MOUSE_ACTION_PRESS
                          : GHOSTTY_MOUSE_ACTION_RELEASE,
@@ -666,7 +684,7 @@ static void app_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *ev) {
 
   if (!app->selecting) app_update_hover(app, px, py);
 
-  if (app->selecting && (ev->state & SDL_BUTTON_LMASK)) {
+  if (app->selecting) {
     int col = 0, row = 0;
     if (cell_from_pixel(app, px, py, &col, &row) &&
         (col != app->sel_last_col || row != app->sel_last_row)) {
@@ -680,22 +698,22 @@ static void app_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *ev) {
     return;
   }
 
-  if (app->selecting && !(ev->state & SDL_BUTTON_LMASK)) {
-    app->selecting = false;
-    SDL_CaptureMouse(false);
-  }
-
-  if (app->selecting) return;
   if (!app_mouse_tracking(app)) return;
 
+  /* For drags, encode the held button on motion events; otherwise apps like
+   * tmux only see a hover motion instead of a mouse-drag selection. */
+  GhosttyMouseButton held = held_button_from_state(ev->state);
+  if (held == GHOSTTY_MOUSE_BUTTON_UNKNOWN && app->tracking_button_down)
+    held = app->tracking_button;
+  bool any_pressed = ev->state != 0 || app->tracking_button_down;
   TermMouseInput in = {
       .action = GHOSTTY_MOUSE_ACTION_MOTION,
-      .button = GHOSTTY_MOUSE_BUTTON_UNKNOWN,
-      .has_button = false,
+      .button = held,
+      .has_button = held != GHOSTTY_MOUSE_BUTTON_UNKNOWN,
       .mods = mods_from_sdl(SDL_GetModState()),
       .x = px,
       .y = py,
-      .any_button_pressed = ev->state != 0,
+      .any_button_pressed = any_pressed,
   };
   term_mouse_event(app->term, &in);
 }

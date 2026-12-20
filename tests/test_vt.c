@@ -41,7 +41,10 @@ static void cap_append(Capture *c, const uint8_t *data, size_t len) {
   c->data[c->len] = '\0';
 }
 
-static void cap_reset(Capture *c) { c->len = 0; }
+static void cap_reset(Capture *c) {
+  c->len = 0;
+  if (c->data) c->data[0] = '\0';
+}
 
 static bool cap_contains(Capture *c, const char *needle) {
   if (!c->data) return false;
@@ -390,8 +393,8 @@ int main(void) {
   CHECK(cap.len == 0);
   write_cstr(t, "\033c");
 
-  /* Mouse reporting SGR. */
-  write_cstr(t, "\x1b[?1000h\x1b[?1006h");
+  /* Mouse reporting SGR (button-event mode so drags are reported). */
+  write_cstr(t, "\x1b[?1000h\x1b[?1002h\x1b[?1006h");
   cap_reset(&cap);
   TermMouseInput mouse = {
       .action = GHOSTTY_MOUSE_ACTION_PRESS,
@@ -410,9 +413,19 @@ int main(void) {
   term_mouse_event(t, &mouse);
   CHECK(cap_contains(&cap, "\x1b[<0;2;2m"));
   cap_reset(&cap);
+  mouse.action = GHOSTTY_MOUSE_ACTION_MOTION;
+  mouse.button = GHOSTTY_MOUSE_BUTTON_LEFT;
+  mouse.has_button = true;
+  mouse.any_button_pressed = true;
+  mouse.x = 22.0f;
+  term_mouse_event(t, &mouse);
+  CHECK(cap_contains(&cap, "\x1b[<32;3;2M"));
+  cap_reset(&cap);
   mouse.action = GHOSTTY_MOUSE_ACTION_PRESS;
   mouse.button = GHOSTTY_MOUSE_BUTTON_FOUR;
+  mouse.has_button = true;
   mouse.any_button_pressed = false;
+  mouse.x = 12.0f;
   term_mouse_event(t, &mouse);
   CHECK(cap_contains(&cap, "\x1b[<64;2;2M"));
   write_cstr(t, "\033c");
