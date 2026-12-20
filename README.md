@@ -191,7 +191,7 @@ Text remains JetBrains Mono. Complex emoji sequences are not shaped yet.
   non-JetBrains fonts.
 - `render`: headless SDL software renderer pixel checks (background, text,
   truecolor, four spaces rendering as blank cells, color emoji, decomposed
-  accents, OSC 11 background repaint) and readback. Set
+  accents) and readback. Set
   `TERMO_TEST_REAL_DISPLAY=1` to run it on the real macOS display driver.
 - `compat`: real `tmux` session with panes, resize propagation, prefix+arrow
   pane navigation, and editing/saving a file with `nvim` inside tmux. Skips

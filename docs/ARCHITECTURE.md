@@ -13,7 +13,7 @@ sequences, and the platform layer does not know about rendering.
 | `src/app.c` | SDL window/renderer lifecycle, event loop, input mapping, selection gestures, clipboard integration, PTY reader thread and wake queue, resize propagation. |
 | `src/config.c/.h` | Defaults and strict `key = value` config parser. |
 | `src/term.c/.h` | libghostty-vt lifecycle: terminal options/callbacks, render state updates, key/mouse/focus encoders, selection, formatter text extraction, paste, scrolling, theme colors. No SDL dependency. |
-| `src/renderer.c/.h` | SDL3 renderer: text glyph atlas/cache (`stb_truetype`), lazy color-emoji atlas (FreeType), dirty-row drawing to a retained screen texture, cursor, selection, attributes, background/palette change invalidation, present. Consumes only `GhosttyRenderState`. |
+| `src/renderer.c/.h` | SDL3 renderer: text glyph atlas/cache (`stb_truetype`), lazy color-emoji atlas (FreeType), dirty-row drawing to a retained screen texture, cursor, selection, attributes, present. Consumes only `GhosttyRenderState`. |
 | `src/font.c/.h` | Portable JetBrains-only font discovery/loading, metrics, glyph rasterization, lazy system color-emoji face via FreeType. |
 | `src/platform.h` | Small PTY/process interface shared by POSIX and Windows. |
 | `src/platform_posix.c` | POSIX PTY creation (`posix_openpt`), `fork`/`execvp`, nonblocking I/O, cancel pipe, `TIOCSWINSZ`, `SIGWINCH` via kernel, lifecycle. |
@@ -119,10 +119,8 @@ colors, cursor state, row selection ranges, cells, styles, and graphemes from
   `SDL_TEXTUREACCESS_TARGET` texture sized to the window. A frame copies that
   texture to the window backbuffer and presents once. On partial updates only
   dirty rows (and the old/new cursor rows) are redrawn; on full invalidation
-  (resize, theme/font change, selection change, full dirty state, or any render
-  state default/palette color change such as OSC 4/10/11) the whole texture is
-  cleared and redrawn. Color changes are detected explicitly because
-  libghostty-vt can update colors without setting the grid dirty flag.
+  (resize, theme/font change, selection change, full dirty state) the whole
+  texture is cleared and redrawn.
 - **Color emoji:** a separate lazily allocated premultiplied RGBA atlas/cache
   stores simple color emoji rasterized by FreeType from the system emoji font
   at the cell height. The renderer checks the cell's wide property and draws

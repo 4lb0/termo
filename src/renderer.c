@@ -49,8 +49,6 @@ struct Renderer {
   bool force_full;
   int prev_cursor_y;
   bool prev_cursor_visible;
-  bool have_last_colors;
-  GhosttyRenderStateColors last_colors;
   TermoTheme theme;
   uint8_t sel_r, sel_g, sel_b;
 };
@@ -398,21 +396,7 @@ bool renderer_reload_font(Renderer *r, const TermoConfig *config,
   set_sel_color(r, config->theme);
   r->force_full = true;
   r->prev_cursor_y = -1;
-  r->have_last_colors = false;
   return true;
-}
-
-static bool rgb_equal(GhosttyColorRgb a, GhosttyColorRgb b) {
-  return a.r == b.r && a.g == b.g && a.b == b.b;
-}
-
-static bool colors_equal(const GhosttyRenderStateColors *a,
-                         const GhosttyRenderStateColors *b) {
-  return rgb_equal(a->background, b->background) &&
-         rgb_equal(a->foreground, b->foreground) &&
-         rgb_equal(a->cursor, b->cursor) &&
-         a->cursor_has_value == b->cursor_has_value &&
-         memcmp(a->palette, b->palette, sizeof(a->palette)) == 0;
 }
 
 int renderer_cell_width(const Renderer *r) { return r->font.cell_width; }
@@ -630,14 +614,6 @@ bool renderer_draw(Renderer *r, GhosttyRenderState state,
 
   GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
   ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
-  /* libghostty-vt updates the render-state colors on OSC 4/10/11 but does not
-   * always mark the grid dirty. Treat any color/palette change as a full
-   * redraw so empty rows and written rows never show different backgrounds. */
-  if (!r->have_last_colors || !colors_equal(&colors, &r->last_colors)) {
-    r->force_full = true;
-    r->last_colors = colors;
-    r->have_last_colors = true;
-  }
   GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
   ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
 
