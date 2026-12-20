@@ -37,20 +37,24 @@ macOS:
 
 ```sh
 brew install cmake ninja sdl3 zig
+brew install --cask font-jetbrains-mono-nerd-font
 curl -LO https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0.tar.gz
 tar -xzf libghostty-vt-1.1.0.tar.gz
 cd libghostty-vt-1.1.0
 zig build -Doptimize=ReleaseFast --prefix "$HOME/.local"
 ```
 
-Linux: install CMake, a C compiler, SDL3 development packages, and build
-libghostty-vt the same way with Zig 0.17. CMake automatically adds
-`$HOME/.local` to `CMAKE_PREFIX_PATH` when it exists; otherwise pass
-`-DCMAKE_PREFIX_PATH=/path/to/prefix`.
+Linux: install CMake, a C compiler, SDL3 development packages, and a JetBrains
+Mono Nerd Font (for example from
+[nerdfonts.com](https://www.nerdfonts.com/font-downloads) or your package
+manager), then build libghostty-vt the same way with Zig 0.17. CMake
+automatically adds `$HOME/.local` to `CMAKE_PREFIX_PATH` when it exists;
+otherwise pass `-DCMAKE_PREFIX_PATH=/path/to/prefix`.
 
-Windows: use MSVC (or a MinGW toolchain), install SDL3 and libghostty-vt 1.1.0,
-and pass their install prefixes via `-DCMAKE_PREFIX_PATH`. The Windows layer is
-currently unverified; see [docs/PLATFORM.md](docs/PLATFORM.md).
+Windows: use MSVC (or a MinGW toolchain), install SDL3, libghostty-vt 1.1.0,
+and JetBrainsMono Nerd Font Mono, then pass the CMake install prefixes via
+`-DCMAKE_PREFIX_PATH`. The Windows layer is currently unverified; see
+[docs/PLATFORM.md](docs/PLATFORM.md).
 
 ## Build and run
 
