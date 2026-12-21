@@ -721,7 +721,10 @@ static void app_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *ev) {
 static void app_handle_mouse_wheel(App *app, const SDL_MouseWheelEvent *ev) {
   SDL_Keymod mod = SDL_GetModState();
   bool shift = (mod & SDL_KMOD_SHIFT) != 0;
-  float y = ev->direction == SDL_MOUSEWHEEL_FLIPPED ? -ev->y : ev->y;
+  /* SDL already applies the OS scroll direction: macOS natural scrolling
+   * reports FLIPPED with reversed deltas. Use the deltas as reported so the
+   * system setting is respected. */
+  float y = ev->y;
   if (y == 0) return;
 
   bool tracking = app_mouse_tracking(app);

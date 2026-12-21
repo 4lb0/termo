@@ -195,7 +195,8 @@ Text remains JetBrains Mono. Complex emoji sequences are not shaped yet.
   matching Terminal.app. Linux/Windows: `Ctrl+Shift+C` copy,
   `Ctrl+Shift+V` (and `Shift+Insert`) paste.
 - `Shift+PageUp` / `Shift+PageDown` scroll half a page. The mouse wheel scrolls
-  three lines, or is reported to applications when mouse reporting is active.
+  three lines (respecting the OS natural-scroll setting), or is reported to
+  applications when mouse reporting is active.
 - Drag with the left button to select. `Shift+drag` selects even while an
   application has mouse reporting enabled. Selection text is extracted with
   libghostty-vt's formatter and **copied to the clipboard automatically on
