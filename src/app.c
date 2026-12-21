@@ -926,7 +926,10 @@ static char **build_tmux_argv(const char *shell) {
   argv[1] = strdup("-lc");
   argv[2] = strdup(script);
   if (!argv[0] || !argv[1] || !argv[2]) {
-    free_argv(argv);
+    free(argv[0]);
+    free(argv[1]);
+    free(argv[2]);
+    free(argv);
     return NULL;
   }
   return argv;
